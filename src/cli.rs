@@ -140,8 +140,16 @@ pub struct InstallArgs {
     /// What to install: `ns.name[:VERSION|SPEC]` (collection in the
     /// configured registry), `ee:NAME[:TAG]`, or a full reference
     /// `host/repo[:tag|@digest]`. A SPEC is a range like `>=1.0,<2`.
-    #[arg(required = true, value_name = "TARGET")]
+    #[arg(value_name = "TARGET", required_unless_present_any = ["requirements", "editable"])]
     pub targets: Vec<String>,
+    /// Install the collections listed in a requirements.yml (the
+    /// ansible-galaxy format). Repeatable.
+    #[arg(short = 'r', long = "requirements-file", value_name = "FILE")]
+    pub requirements: Vec<PathBuf>,
+    /// Install a local collection checkout (a directory with galaxy.yml)
+    /// in editable mode: linked, not copied. Repeatable.
+    #[arg(short = 'e', long = "editable", value_name = "DIR")]
+    pub editable: Vec<PathBuf>,
     /// Unpack collections into DIR/ansible_collections/<ns>/<name>.
     #[arg(short = 'p', long = "collections-path", value_name = "DIR")]
     pub collections_path: Option<PathBuf>,

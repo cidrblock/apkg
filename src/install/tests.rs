@@ -5,7 +5,9 @@ use super::archive::Archive;
 
 mod archive_tests;
 mod extract_tests;
+mod local_tests;
 mod pyreqs_tests;
+mod requirements_tests;
 mod resolve_tests;
 mod source_tests;
 mod target_tests;

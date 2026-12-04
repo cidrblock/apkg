@@ -102,7 +102,7 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 | 1 | Pull and unpack (`-p`), EE pull, version ranges, cache | Done |
 | 2 | Wheel synthesis (`--wheel-dir`) | Done |
 | 3 | Transitive collection resolution from `MANIFEST.json` dependencies (`--no-deps` to skip); install into a venv (`--venv`, `$VIRTUAL_ENV`, `.venv`): all collection wheels by path in one `uv pip install` (pip fallback) | Done |
-| 4 | `-r requirements.yml`; editable local installs (`-e ./path`, a `.pth` pointing at a generated `ansible_collections` tree) | Later |
+| 4 | `-r requirements.yml`; editable local installs (`-e ./path`) | Done |
 
 Not planned unless asked: `--galaxy-fallback` to Galaxy/Automation Hub for
 dependencies missing from the registry (adds a second trust source and its
@@ -125,3 +125,54 @@ API); `--system` installs.
   same `host/prefix`.
 - A missing dependency is an error naming who needs it. No Galaxy or PyPI
   fallback.
+
+## `requirements.yml` (`src/install/requirements.rs`)
+
+The ansible-galaxy format, so one file serves both tools:
+
+- `collections:` entries are a name, or a mapping with `name`, optional
+  `version` (range, exact, `==x.y.z` or `*`) and `type` (`galaxy`, `oci` or
+  absent). `name` may be a full OCI reference (then no `version`).
+- `source` and `signatures` are ignored with a warning: apkg always uses the
+  registry. `roles:` are skipped with a warning.
+- Other types (`git`, `url`, `file`, `dir`, `subdirs`), unknown keys and a
+  roles-only (top-level list) file are errors.
+- EEs are not accepted: ansible-galaxy rejects any top-level key besides
+  `collections` and `roles`, and any other `type`, so adding them would
+  break the file for ansible-galaxy. Install EEs as targets
+  (`ee:name:tag`).
+- `-r` repeats and mixes with targets and `-e`; everything is resolved
+  together.
+
+## Editable installs (`src/install/local.rs`)
+
+`apkg install -e DIR` takes a checkout with `galaxy.yml` (namespace, name
+and version are required). Nothing is copied.
+
+- **`--venv`:** an editable wheel with no collection files, only
+  `<dist>.pth`. Its one line is a directory that holds
+  `ansible_collections/<ns>/<name>` leading to the checkout: the directory
+  above the checkout's `ansible_collections/` when it already sits at
+  `.../ansible_collections/<ns>/<name>`, otherwise
+  `<venv>/apkg-editable/<ns>.<name>/`, where apkg makes that path a
+  symlink. ansible-core scans `sys.path` for collections, so modules,
+  plugins and `ansible-doc` see edits immediately.
+- The wheel declares the checkout's Python requirements and
+  `requires_ansible` like any other, and is installed in the same uv/pip
+  call, by path.
+- Its version is `<version>+editable` (PEP 440 local label). Switching
+  between an editable and a registry install of the same release is a
+  version change to uv/pip, so neither is skipped as "already satisfied".
+  Editable dists are always reinstalled, since the checkout may have moved.
+- **`-p DIR`:** `DIR/ansible_collections/<ns>/<name>` becomes a symlink to
+  the checkout. An existing link is repointed; a real directory is replaced
+  only with `--force`.
+- `--wheel-dir` alone is an error for `-e` (a wheel of live sources is
+  meaningless); with other destinations it is skipped with a warning.
+- The checkout's `galaxy.yml` `dependencies` are resolved from the registry
+  like any other root (`--no-deps` skips them). It satisfies other
+  collections' dependencies on it.
+- Symlinks: Linux and macOS only, like apkg's release binaries.
+- Known gap: `ansible-galaxy collection list` reads only its collection
+  paths and `site-packages`, so it does not list editable collections;
+  ansible-core itself loads them.

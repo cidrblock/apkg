@@ -488,3 +488,82 @@ fn collection_install_with_dependencies() {
     let r = install(&["acme.app", "--venv", "venv"]);
     assert_eq!(names(&r), ["acme.app 1.0.0", "acme.demo 1.0.0"]);
 }
+
+/// `-r requirements.yml` and `-e DIR`: a requirements file in the
+/// ansible-galaxy format, and an editable checkout whose dependency comes
+/// from the registry.
+#[test]
+fn collection_install_requirements_and_editable() {
+    let reg = registry_or_skip!();
+    let home = tempfile::tempdir().unwrap();
+    let registry = format!("{reg}/{}", unique("reqs"));
+    let demo = project("collection");
+    ok(apkg(home.path())
+        .args(["publish", "--runtime", "host", "--insecure", "--registry"])
+        .arg(&registry)
+        .arg("--path")
+        .arg(demo.path())
+        .output()
+        .unwrap());
+    let out = tempfile::tempdir().unwrap();
+    let install = |args: &[&str]| -> serde_json::Value {
+        let o = ok(apkg(home.path())
+            .env("APKG_CACHE_DIR", home.path().join("cache"))
+            .env_remove("VIRTUAL_ENV")
+            .args(["--json", "install", "--insecure", "--registry"])
+            .arg(&registry)
+            .args(args)
+            .current_dir(out.path())
+            .output()
+            .unwrap());
+        serde_json::from_str(&stdout(&o)).unwrap()
+    };
+
+    std::fs::write(
+        out.path().join("requirements.yml"),
+        "collections:\n  - name: acme.demo\n    version: \">=1.0.0,<2.0.0\"\nroles:\n  - name: some.role\n",
+    )
+    .unwrap();
+    let r = install(&["-r", "requirements.yml", "-p", "cols"]);
+    assert_eq!(r["items"][0]["name"], "acme.demo");
+    assert_eq!(r["items"][0]["version"], "1.0.0");
+    assert!(r["warnings"][0].as_str().unwrap().contains("roles"));
+    assert!(
+        out.path()
+            .join("cols/ansible_collections/acme/demo/plugins/modules/ping.py")
+            .is_file()
+    );
+
+    // Editable into -p: a link to the checkout; acme.demo is unpacked.
+    let app = project("collection-app");
+    let checkout = app.path().canonicalize().unwrap();
+    let r = install(&["-e", checkout.to_str().unwrap(), "-p", "cols"]);
+    assert_eq!(r["items"][0]["action"], "linked (editable)");
+    assert_eq!(r["items"][1]["action"], "already installed");
+    let link = out.path().join("cols/ansible_collections/acme/app");
+    assert_eq!(std::fs::read_link(&link).unwrap(), checkout);
+
+    if apkg::runner::which("uv").is_none() || std::env::var_os("APKG_TEST_NO_PYPI").is_some() {
+        return;
+    }
+    // Editable into a venv: Python sees the live checkout.
+    let r = install(&["-e", checkout.to_str().unwrap(), "--venv", "venv"]);
+    assert_eq!(r["items"][0]["name"], "acme.app");
+    assert_eq!(r["items"][1]["name"], "acme.demo");
+    std::fs::write(
+        checkout.join("plugins/modules/hello.py"),
+        "print('edited')\n",
+    )
+    .unwrap();
+    let py = out.path().join("venv/bin/python");
+    let check = std::process::Command::new(&py)
+        .args([
+            "-c",
+            "import pathlib, ansible_collections.acme.app as a, ansible_collections.acme.demo; \
+             p = pathlib.Path(list(a.__path__)[0], 'plugins/modules/hello.py'); \
+             assert 'edited' in p.read_text(), p",
+        ])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{}", common::stderr(&check));
+}

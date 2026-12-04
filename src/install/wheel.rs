@@ -71,6 +71,50 @@ pub fn build(
     source: &Source,
     warnings: &mut Vec<String>,
 ) -> Result<Wheel> {
+    build_with(archive, python, source, Payload::Files, warnings)
+}
+
+/// Build an editable wheel for a local checkout: no collection files, only
+/// `<dist>.pth`, which puts `path_entry` on `sys.path`. `path_entry` holds
+/// `ansible_collections/<ns>/<name>` leading to the checkout, so
+/// ansible-core (which scans `sys.path`) and Python see the live sources.
+///
+/// The version carries the PEP 440 local label `editable` (`1.2.0+editable`)
+/// so pip/uv treat switching between an editable and a regular install of
+/// the same release as a change, not as "already satisfied".
+pub fn build_editable(
+    archive: &Archive,
+    python: &PythonRequirements,
+    source: &Source,
+    path_entry: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Wheel> {
+    if path_entry.contains(['\n', '\r']) {
+        anyhow::bail!("path '{path_entry}' contains a line break; it cannot go in a .pth file");
+    }
+    build_with(
+        archive,
+        python,
+        source,
+        Payload::Pth(path_entry.to_owned()),
+        warnings,
+    )
+}
+
+enum Payload {
+    /// Every collection file, under `ansible_collections/<ns>/<name>/`.
+    Files,
+    /// One `.pth` line.
+    Pth(String),
+}
+
+fn build_with(
+    archive: &Archive,
+    python: &PythonRequirements,
+    source: &Source,
+    payload: Payload,
+    warnings: &mut Vec<String>,
+) -> Result<Wheel> {
     let info = &archive.info;
     let semver = semver::Version::parse(&info.version).with_context(|| {
         format!(
@@ -79,7 +123,11 @@ pub fn build(
             info.version
         )
     })?;
-    let version = to_pep440(&semver)?;
+    let mut version = to_pep440(&semver)?;
+    if matches!(payload, Payload::Pth(_)) {
+        version.push(if version.contains('+') { '.' } else { '+' });
+        version.push_str("editable");
+    }
     let name = distribution_name(&info.namespace, &info.name);
     let escaped = name.replace('-', "_");
     let dist_info = format!("{escaped}-{version}.dist-info");
@@ -95,12 +143,21 @@ pub fn build(
         }
     }
 
-    let prefix = format!("ansible_collections/{}/{}", info.namespace, info.name);
-    let mut entries: Vec<(String, Vec<u8>, u32)> = archive
-        .files
-        .iter()
-        .map(|(path, f)| (format!("{prefix}/{path}"), f.data.clone(), f.mode))
-        .collect();
+    let mut entries: Vec<(String, Vec<u8>, u32)> = match payload {
+        Payload::Files => {
+            let prefix = format!("ansible_collections/{}/{}", info.namespace, info.name);
+            archive
+                .files
+                .iter()
+                .map(|(path, f)| (format!("{prefix}/{path}"), f.data.clone(), f.mode))
+                .collect()
+        }
+        Payload::Pth(line) => vec![(
+            format!("{escaped}.pth"),
+            format!("{line}\n").into_bytes(),
+            0o644,
+        )],
+    };
     let metadata = metadata(archive, &name, &version, &requires);
     entries.push((
         format!("{dist_info}/METADATA"),

@@ -80,7 +80,7 @@ script.
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
-| `apkg install TARGET... [--venv DIR] [-p DIR] [--wheel-dir DIR] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
+| `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [-p DIR] [--wheel-dir DIR] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
 `build` and `publish` take `--platform os/arch[/variant]` (repeatable or
@@ -135,6 +135,13 @@ apkg install 'cisco.ios:11.7.1' 'ansible.utils:>=6,<7' -p ./collections
 apkg install cisco.ios --wheel-dir ./wheels
 uv pip install ./wheels/*.whl
 
+# Everything in a requirements.yml (the ansible-galaxy format)
+apkg install -r requirements.yml
+
+# Your own checkout, editable: linked, not copied, so edits apply at once;
+# its dependencies come from the registry
+apkg install -e ~/src/my_ns.my_col --venv .venv
+
 # Full references need no configured registry; EEs go to podman pull
 apkg install quay.io/me/collections/cisco/ios:11.7.1 -p ./collections
 apkg install ee:apkg-ee-test:0.1.0
@@ -147,6 +154,8 @@ apkg install ee:apkg-ee-test:0.1.0
 | `ns.name:>=1.0,<2` | Highest version in the range |
 | `ee:name[:tag]` | EE image, pulled with podman |
 | `host/repo[:tag\|@digest]` | Any reference; apkg checks whether it is a collection or an image |
+| `-r requirements.yml` | Every entry under `collections:` (name, `version`, `type: galaxy\|oci`); `roles:` are skipped with a warning |
+| `-e DIR` | A local checkout with `galaxy.yml`, installed editable |
 
 - Downloads are verified against their digest and cached in
   `~/.cache/apkg` (`APKG_CACHE_DIR` to move it).

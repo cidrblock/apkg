@@ -1,6 +1,6 @@
 //! Pulling one collection artifact, and installing a resolved collection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use oci_client::manifest::{OciDescriptor, OciImageManifest};
@@ -9,7 +9,7 @@ use super::archive::Archive;
 use super::cache::{self, Cache};
 use super::report::Item;
 use super::resolve::{Fetched, Node};
-use super::{Options, extract, pyreqs, wheel};
+use super::{Options, extract, local, pyreqs, wheel};
 use crate::config::CollectionConfig;
 use crate::oci::{OciClient, RawManifest};
 use crate::ui;
@@ -68,6 +68,9 @@ pub async fn fetch(
 /// Install one resolved collection into `-p` and/or build its wheel.
 /// Returns the report item and the wheel's path (when one was built).
 pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
+    if let Some(dir) = &node.fetched.archive.local {
+        return install_editable(ctx, node, dir);
+    }
     let f = &node.fetched;
     let archive = &f.archive;
     let opts = ctx.opts;
@@ -133,6 +136,67 @@ pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
         wheel_path = Some(cached);
     }
     Ok((item, wheel_path))
+}
+
+/// Link a local checkout into `-p` and/or build its editable wheel.
+fn install_editable(ctx: &Ctx<'_>, node: &Node, dir: &Path) -> Result<(Item, Option<PathBuf>)> {
+    let archive = &node.fetched.archive;
+    let info = &archive.info;
+    let opts = ctx.opts;
+    let version = node.version.to_string();
+    let mut item = Item::collection(&node.fetched.reference, "");
+    item.digest = None;
+    item.name = archive.fqcn();
+    item.version = Some(version.clone());
+    item.dependencies = info.dependencies.clone();
+    item.required_by = node.required_by();
+    if opts.wheel_dir.is_some() {
+        item.warnings
+            .push("editable: no wheel written to --wheel-dir".into());
+    }
+    if opts.dry_run {
+        item.action = "would link (editable)".into();
+        return Ok((item, None));
+    }
+    item.action = "linked (editable)".into();
+    if let Some(cols) = &opts.collections_path {
+        let dest = extract::destination(cols, &info.namespace, &info.name);
+        let step = ui::step(format!("Linking {} {version}", item.name));
+        let detail = match local::link(dir, &dest, opts.force)? {
+            extract::Outcome::Installed => "linked".to_owned(),
+            extract::Outcome::Replaced(old) => format!("replaced {old}"),
+            extract::Outcome::Unchanged => "already linked".to_owned(),
+        };
+        step.done_with(&detail);
+        item.path = Some(dest.display().to_string());
+    }
+    let Some(venv) = &opts.venv else {
+        return Ok((item, None));
+    };
+    let step = ui::step(format!(
+        "Building editable wheel for {} {version}",
+        item.name
+    ));
+    let entry = local::path_entry(dir, &info.namespace, &info.name, venv)?;
+    let python = pyreqs::extract(archive);
+    item.warnings.extend(python.warnings.iter().cloned());
+    let source = wheel::Source {
+        reference: node.fetched.reference.clone(),
+        digest: node.fetched.digest.clone(),
+    };
+    let built = wheel::build_editable(
+        archive,
+        &python,
+        &source,
+        &entry.display().to_string(),
+        &mut item.warnings,
+    )?;
+    let out = ctx.cache.root.join("editable").join(&built.file_name);
+    cache::write_atomic(&out, &built.bytes)?;
+    step.done_with(&built.file_name);
+    item.requires = built.requires;
+    item.python_source = python.source;
+    Ok((item, Some(out)))
 }
 
 /// The blob from the cache, or downloaded, verified and cached.

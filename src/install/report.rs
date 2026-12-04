@@ -24,6 +24,10 @@ pub struct InstallReport {
     /// Collection dependencies skipped with `--no-deps`, `fqcn → range`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub not_followed: BTreeMap<String, String>,
+    /// Anything ignored that is not about one collection (roles in a
+    /// requirements file, ...).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// One installed (or planned) collection or EE.
@@ -132,6 +136,9 @@ impl fmt::Display for InstallReport {
                 "{mark} --no-deps: these dependencies were not installed: {}",
                 list.join(", ")
             )?;
+        }
+        for w in &self.warnings {
+            writeln!(f, "{} {w}", style("!").for_stdout().yellow().bold())?;
         }
         Ok(())
     }

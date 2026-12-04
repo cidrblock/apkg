@@ -31,7 +31,7 @@ pub fn extract(archive: &Archive) -> PythonRequirements {
     let mut out = PythonRequirements::default();
     if let Some(found) = from_ee_meta(archive, &mut out) {
         out.source = Some(found);
-    } else if archive.files.contains_key("requirements.txt") {
+    } else if archive.has("requirements.txt") {
         let mut seen = BTreeSet::new();
         read_requirements(archive, "requirements.txt", &mut out, &mut seen);
         out.source = Some("requirements.txt".into());
@@ -70,7 +70,7 @@ fn from_ee_meta(archive: &Archive, out: &mut PythonRequirements) -> Option<Strin
                 return None;
             }
         };
-        if !archive.files.contains_key(&path) {
+        if !archive.has(&path) {
             out.warnings.push(format!(
                 "{meta_path}: python file '{path}' is not in the collection"
             ));

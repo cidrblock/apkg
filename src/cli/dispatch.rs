@@ -229,11 +229,22 @@ fn doctor(args: &DoctorArgs) -> Result<crate::doctor::DoctorReport> {
 
 fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
     use crate::install::{self, Options, cache::Cache, target::Target};
-    let targets = args
+    let mut targets = args
         .targets
         .iter()
         .map(|t| Target::parse(t))
         .collect::<Result<Vec<_>>>()?;
+    let mut warnings = Vec::new();
+    for file in &args.requirements {
+        let reqs = install::requirements::read(file)?;
+        targets.extend(reqs.targets);
+        warnings.extend(
+            reqs.warnings
+                .into_iter()
+                .map(|w| format!("{}: {w}", file.display())),
+        );
+    }
+    targets.extend(args.editable.iter().cloned().map(Target::Editable));
     // apkg.toml is optional here: install works from any directory.
     let config = Config::load(&args.path)?;
     // A registry is needed only for the `ns.name` / `ee:` shorthands, but a
@@ -268,11 +279,13 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
     };
     let cache = Cache::from_env()?;
     crate::ui::set_log_dir(&cache.root);
-    runtime()?.block_on(install::install(
+    let mut report = runtime()?.block_on(install::install(
         &config,
         registry.as_ref(),
         &targets,
         &opts,
         &cache,
-    ))
+    ))?;
+    report.warnings.splice(0..0, warnings);
+    Ok(report)
 }
