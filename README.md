@@ -80,6 +80,7 @@ script.
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
+| `apkg install TARGET... [-p DIR] [--wheel-dir DIR] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
 `build` and `publish` take `--platform os/arch[/variant]` (repeatable or
@@ -111,6 +112,47 @@ apkg shows one line per step instead of the raw output of
   saves everything to `.apkg-out/apkg.log`.
 
 Colors follow `NO_COLOR` and `CLICOLOR`/`CLICOLOR_FORCE`.
+
+## Installing
+
+`apkg install` pulls what `apkg publish` pushed.
+
+```sh
+# Unpack into ./collections/ansible_collections/cisco/ios (like ansible-galaxy -p)
+apkg install cisco.ios -p ./collections --registry quay.io/me
+
+# Specific version or a range
+apkg install 'cisco.ios:11.7.1' 'ansible.utils:>=6,<7' -p ./collections
+
+# A wheel per collection, then let uv/pip install it with its Python deps
+apkg install cisco.ios --wheel-dir ./wheels
+uv pip install ./wheels/*.whl
+
+# Full references need no configured registry; EEs go to podman pull
+apkg install quay.io/me/collections/cisco/ios:11.7.1 -p ./collections
+apkg install ee:apkg-ee-test:0.1.0
+```
+
+| Target | Meaning |
+|---|---|
+| `ns.name` | Newest non-prerelease version |
+| `ns.name:1.2.0` or `ns.name==1.2.0` | That version |
+| `ns.name:>=1.0,<2` | Highest version in the range |
+| `ee:name[:tag]` | EE image, pulled with podman |
+| `host/repo[:tag\|@digest]` | Any reference; apkg checks whether it is a collection or an image |
+
+- Downloads are verified against their digest and cached in
+  `~/.cache/apkg` (`APKG_CACHE_DIR` to move it).
+- An install of the same version is left alone; `--force` reinstalls. A
+  directory that is not an installed collection (a source checkout) is never
+  overwritten without `--force`.
+- A wheel installs the collection to `site-packages/ansible_collections/`
+  and lists its Python requirements and `ansible-core` range as
+  dependencies. Collection names never become Python dependencies, so pip or
+  uv can't fetch a collection from PyPI by mistake.
+- Collection dependencies are listed in the output but not installed yet;
+  that and installing into a virtualenv directly come next. Design:
+  [docs/install.md](docs/install.md).
 
 ## Toolchain runtime
 

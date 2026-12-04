@@ -27,6 +27,22 @@ fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// A manifest as the registry returned it.
+#[derive(Debug, Clone)]
+pub struct RawManifest {
+    pub bytes: Vec<u8>,
+    pub digest: String,
+    pub media_type: String,
+}
+
+impl RawManifest {
+    /// An image index or Docker manifest list (a multi-platform image).
+    pub fn is_index(&self) -> bool {
+        self.media_type == INDEX_MEDIA_TYPE
+            || self.media_type == "application/vnd.docker.distribution.manifest.list.v2+json"
+    }
+}
+
 /// Registry client bound to one registry and its credentials.
 pub struct OciClient {
     client: Client,
@@ -284,6 +300,69 @@ impl OciClient {
         let r = self.reference(repo, Some(&tag), None);
         self.push_raw(&r, serde_json::to_vec(&index)?, INDEX_MEDIA_TYPE)
             .await
+    }
+
+    /// Every tag in `repo`, following pagination.
+    pub async fn list_tags(&self, repo: &str) -> Result<Vec<String>> {
+        const PAGE: usize = 1000;
+        let r = self.reference(repo, None, None);
+        self.authenticate(&r, RegistryOperation::Pull).await?;
+        let mut tags: Vec<String> = Vec::new();
+        loop {
+            let page = self
+                .client
+                .list_tags(&r, &self.auth, Some(PAGE), tags.last().map(String::as_str))
+                .await
+                .with_context(|| {
+                    format!("listing tags of {}", self.registry.reference(repo, ""))
+                })?;
+            let n = page.tags.len();
+            let before = tags.len();
+            for t in page.tags {
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            // Stop on a short page, or if the registry ignored `last`.
+            if n < PAGE || tags.len() == before {
+                return Ok(tags);
+            }
+        }
+    }
+
+    /// Raw manifest or index for `repo` at a tag or `sha256:` digest, with
+    /// its digest and media type. Accepts OCI and Docker v2 types.
+    pub async fn pull_any_manifest(&self, repo: &str, tag_or_digest: &str) -> Result<RawManifest> {
+        const ACCEPT: &[&str] = &[
+            MANIFEST_MEDIA_TYPE,
+            INDEX_MEDIA_TYPE,
+            "application/vnd.docker.distribution.manifest.v2+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+        ];
+        let r = if tag_or_digest.starts_with("sha256:") {
+            self.reference(repo, None, Some(tag_or_digest))
+        } else {
+            self.reference(repo, Some(tag_or_digest), None)
+        };
+        let (bytes, digest) = self
+            .client
+            .pull_manifest_raw(&r, &self.auth, ACCEPT)
+            .await
+            .with_context(|| format!("pulling manifest {r}"))?;
+        // Pinned by digest: the content must hash to it, whatever the
+        // registry says.
+        if tag_or_digest.starts_with("sha256:") && super::sha256_digest(&bytes) != tag_or_digest {
+            anyhow::bail!("manifest {r} does not match its digest");
+        }
+        let media_type = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("mediaType")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| MANIFEST_MEDIA_TYPE.to_owned());
+        Ok(RawManifest {
+            bytes: bytes.to_vec(),
+            digest,
+            media_type,
+        })
     }
 
     /// An image index stored under the given tag.

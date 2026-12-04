@@ -257,3 +257,135 @@ fn index_joins_platform_images() {
     let err = String::from_utf8_lossy(&missing.stderr);
     assert!(err.contains("--no-index"), "{err}");
 }
+
+/// Publish two versions of the fixture collection, then install them back
+/// by name, by range and by full reference, unpacked and as wheels.
+#[test]
+fn collection_install_end_to_end() {
+    let reg = registry_or_skip!();
+    let home = tempfile::tempdir().unwrap();
+    let proj = project("collection");
+    let registry = format!("{reg}/{}", unique("inst"));
+    let publish = |version: &str| {
+        let galaxy = proj.path().join("galaxy.yml");
+        let text = std::fs::read_to_string(&galaxy).unwrap();
+        let text = text
+            .lines()
+            .map(|l| {
+                if l.starts_with("version:") {
+                    format!("version: {version}")
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&galaxy, text).unwrap();
+        ok(apkg(home.path())
+            .args(["publish", "--runtime", "host", "--insecure", "--registry"])
+            .arg(&registry)
+            .arg("--path")
+            .arg(proj.path())
+            .output()
+            .unwrap());
+    };
+    publish("1.0.0");
+    publish("1.1.0");
+
+    let out = tempfile::tempdir().unwrap();
+    let install = |args: &[&str]| -> serde_json::Value {
+        let o = ok(apkg(home.path())
+            .env("APKG_CACHE_DIR", home.path().join("cache"))
+            .args(["--json", "install", "--insecure", "--registry"])
+            .arg(&registry)
+            .args(args)
+            .current_dir(out.path())
+            .output()
+            .unwrap());
+        serde_json::from_str(&stdout(&o)).unwrap()
+    };
+
+    // Latest by name, unpacked and as a wheel.
+    let r = install(&["acme.demo", "-p", "cols", "--wheel-dir", "wheels"]);
+    let item = &r["items"][0];
+    assert_eq!(item["name"], "acme.demo");
+    assert_eq!(item["version"], "1.1.0");
+    assert_eq!(item["action"], "installed");
+    assert_eq!(
+        item["requires"],
+        serde_json::json!(["ansible-core>=2.15.0", "jmespath>=1.0"])
+    );
+    let dest = out.path().join("cols/ansible_collections/acme/demo");
+    assert!(dest.join("plugins/modules/ping.py").is_file());
+    assert!(dest.join("MANIFEST.json").is_file());
+    let wheel = out
+        .path()
+        .join("wheels/ansible_collection_acme_demo-1.1.0-py3-none-any.whl");
+    assert!(wheel.is_file());
+
+    // Same again: nothing to do, blob served from the cache.
+    let r = install(&["acme.demo", "-p", "cols"]);
+    assert_eq!(r["items"][0]["action"], "already installed");
+
+    // A range picks the older version and replaces the install.
+    let r = install(&["acme.demo:<1.1", "-p", "cols"]);
+    assert_eq!(r["items"][0]["version"], "1.0.0");
+    assert_eq!(r["items"][0]["action"], "replaced 1.1.0");
+
+    // A full reference needs no configured registry.
+    let o = ok(apkg(home.path())
+        .env("APKG_CACHE_DIR", home.path().join("cache"))
+        .args(["--json", "install", "--insecure", "--wheel-dir", "w2"])
+        .arg(format!("{registry}/collections/acme/demo:1.0.0"))
+        .current_dir(out.path())
+        .output()
+        .unwrap());
+    let r: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(r["items"][0]["action"], "wheel written");
+
+    // No match lists what exists.
+    let o = apkg(home.path())
+        .env("APKG_CACHE_DIR", home.path().join("cache"))
+        .args(["install", "--insecure", "-p", "x", "--registry"])
+        .arg(&registry)
+        .arg("acme.demo:>=2")
+        .current_dir(out.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let err = common::stderr(&o);
+    assert!(err.contains("newest: 1.1.0, 1.0.0"), "{err}");
+
+    // pip/uv accept the wheel and put the collection where Ansible looks.
+    if apkg::runner::which("uv").is_some() {
+        let venv = out.path().join("venv");
+        let run = |args: &[&str]| {
+            let s = std::process::Command::new("uv")
+                .args(args)
+                .env("UV_NO_CONFIG", "1")
+                .status()
+                .unwrap();
+            assert!(s.success(), "uv {args:?}");
+        };
+        run(&["venv", "-q", venv.to_str().unwrap()]);
+        let py = venv.join("bin/python");
+        run(&[
+            "pip",
+            "install",
+            "-q",
+            "--no-deps",
+            "--python",
+            py.to_str().unwrap(),
+            wheel.to_str().unwrap(),
+        ]);
+        let found = std::process::Command::new(&py)
+            .args([
+                "-c",
+                "import ansible_collections.acme.demo, os; \
+                 print(os.path.dirname(ansible_collections.acme.demo.__path__[0]))",
+            ])
+            .output()
+            .unwrap();
+        assert!(found.status.success(), "{}", common::stderr(&found));
+    }
+}

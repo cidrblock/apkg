@@ -51,6 +51,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The install test checks that uv accepts the synthesized wheel.
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: cargo test --test registry
         env:
           APKG_TEST_REGISTRY: localhost:5000

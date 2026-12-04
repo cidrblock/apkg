@@ -43,6 +43,8 @@ pub enum Command {
     Index(IndexArgs),
     /// Check podman, rootless setup, toolchain image and registry credentials.
     Doctor(DoctorArgs),
+    /// Install collections and EEs from an OCI registry.
+    Install(InstallArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -131,6 +133,32 @@ pub struct InspectArgs {
     /// Pull the image if it is not present locally.
     #[arg(long)]
     pub pull: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InstallArgs {
+    /// What to install: `ns.name[:VERSION|SPEC]` (collection in the
+    /// configured registry), `ee:NAME[:TAG]`, or a full reference
+    /// `host/repo[:tag|@digest]`. A SPEC is a range like `>=1.0,<2`.
+    #[arg(required = true, value_name = "TARGET")]
+    pub targets: Vec<String>,
+    /// Unpack collections into DIR/ansible_collections/<ns>/<name>.
+    #[arg(short = 'p', long = "collections-path", value_name = "DIR")]
+    pub collections_path: Option<PathBuf>,
+    /// Write a PEP 427 wheel per collection into DIR, for pip or uv.
+    #[arg(long, value_name = "DIR")]
+    pub wheel_dir: Option<PathBuf>,
+    /// Reinstall even if the same version is already present.
+    #[arg(long)]
+    pub force: bool,
+    /// Resolve versions and show what would be installed.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Project directory (for apkg.toml).
+    #[arg(long, default_value = ".")]
+    pub path: PathBuf,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
 }
 
 #[derive(Debug, Args)]

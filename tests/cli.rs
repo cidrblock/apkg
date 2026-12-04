@@ -55,7 +55,10 @@ fn collection_build_writes_tarball_and_catalog() {
         .output()
         .unwrap());
     let t = apkg::collection::Tarball::read(&out_dir.join("acme-demo-1.0.0.tar.gz")).unwrap();
-    assert_eq!(t.file_count, 4, "MANIFEST, FILES, README, ping.py only");
+    assert_eq!(
+        t.file_count, 6,
+        "MANIFEST, FILES, README, ping.py, requirements.txt, meta/runtime.yml only"
+    );
 }
 
 #[test]
@@ -227,4 +230,53 @@ fn bad_platform_is_reported() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("expected os/arch"), "{err}");
+}
+
+#[test]
+fn install_explains_missing_registry_and_destination() {
+    let home = tempfile::tempdir().unwrap();
+    let o = apkg(home.path())
+        .args(["install", "cisco.ios", "-p", "x"])
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("needs a registry"), "{}", stderr(&o));
+
+    let o = apkg(home.path())
+        .args(["install", "cisco.ios", "--registry", "localhost:1"])
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("--wheel-dir"), "{}", stderr(&o));
+
+    let o = apkg(home.path())
+        .args(["install", "Not.Valid"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+}
+
+#[test]
+fn install_dry_run_ee_shows_command() {
+    let home = tempfile::tempdir().unwrap();
+    let o = ok(apkg(home.path())
+        .args([
+            "--json",
+            "install",
+            "--dry-run",
+            "--registry",
+            "quay.io/me",
+            "ee:net:1.0",
+        ])
+        .current_dir(home.path())
+        .output()
+        .unwrap());
+    let r: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(r["items"][0]["action"], "would pull");
+    assert_eq!(
+        r["items"][0]["command"],
+        "podman pull quay.io/me/ee/net:1.0"
+    );
 }
