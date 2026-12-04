@@ -1,0 +1,18 @@
+//! `apkg`: build and publish Ansible execution environments and collections
+//! to an OCI registry for the Automation Portal.
+//!
+//! The binary is a thin wrapper over [`cli`]; the modules are public so the
+//! integration tests can drive the same code paths.
+
+pub mod auth;
+pub mod catalog;
+pub mod cli;
+pub mod collection;
+pub mod config;
+pub mod detect;
+pub mod doctor;
+pub mod ee;
+pub mod oci;
+pub mod report;
+pub mod runner;
+pub mod workspace;

@@ -1,0 +1,5 @@
+[ee]
+name = "apkg-test-ee"
+version = "0.0.1"
+description = "apkg integration test EE"
+maintainers = ["Bradley Thornton <bthornto@redhat.com>"]

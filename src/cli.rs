@@ -1,0 +1,149 @@
+//! Command-line interface and subcommand dispatch.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+
+use crate::config::{self, Config, Registry, RuntimeMode};
+use crate::detect::{self, Project};
+use crate::report::Report;
+use crate::runner::{self, HostFacts, Toolchain};
+use crate::workspace::{self, Workspace};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "apkg",
+    version,
+    about = "Build and publish Ansible execution environments and collections as OCI artifacts"
+)]
+pub struct Cli {
+    /// More log output (-v info, -vv debug).
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    pub verbose: u8,
+    /// Print results as JSON.
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Build the project into .apkg-out/ (image or tarball plus catalog.json).
+    Build(BuildArgs),
+    /// Build, then push to the registry with Automation Portal metadata.
+    Publish(PublishArgs),
+    /// Print catalog.json for a local EE image or a collection tarball.
+    Inspect(InspectArgs),
+    /// Check podman, rootless setup, toolchain image and registry credentials.
+    Doctor(DoctorArgs),
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct ProjectArgs {
+    /// Project directory containing execution-environment.yml or galaxy.yml.
+    #[arg(long, default_value = ".")]
+    pub path: PathBuf,
+    /// Tag for the EE image or collection artifact.
+    #[arg(long)]
+    pub tag: Option<String>,
+    /// Where ansible-builder / ansible-galaxy run.
+    #[arg(long, value_enum)]
+    pub runtime: Option<RuntimeMode>,
+    /// Toolchain image used by the container runtime.
+    #[arg(long)]
+    pub toolchain_image: Option<String>,
+    /// Skip post-build introspection of EEs.
+    #[arg(long)]
+    pub no_introspect: bool,
+    /// Keep intermediate build files in .apkg-out/.
+    #[arg(long)]
+    pub keep_build_dir: bool,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct RegistryArgs {
+    /// Registry host with optional path prefix, e.g. registry.internal/platform.
+    #[arg(long)]
+    pub registry: Option<String>,
+    /// Use plain HTTP and skip TLS verification.
+    #[arg(long)]
+    pub insecure: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BuildArgs {
+    #[command(flatten)]
+    pub project: ProjectArgs,
+    /// Registry used to name the EE image (optional for build).
+    #[arg(long)]
+    pub registry: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct PublishArgs {
+    #[command(flatten)]
+    pub project: ProjectArgs,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    /// Build, then show what would be pushed without pushing.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InspectArgs {
+    /// Local EE image reference or path to a collection .tar.gz.
+    pub target: String,
+    /// Pull the image if it is not present locally.
+    #[arg(long)]
+    pub pull: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Project directory (for apkg.toml).
+    #[arg(long, default_value = ".")]
+    pub path: PathBuf,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    /// Toolchain image to check for.
+    #[arg(long)]
+    pub toolchain_image: Option<String>,
+}
+
+/// Configure logging: warnings by default; `RUST_LOG` overrides `-v`.
+pub fn init_tracing(verbose: u8) {
+    let level = match verbose {
+        0 => "warn",
+        1 => "info",
+        _ => "debug",
+    };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(format!("apkg={level}")));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .without_time()
+        .try_init();
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting async runtime")
+}
+
+mod dispatch;
+pub use dispatch::run;
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt, clippy, test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all-targets
+
+  registry:
+    name: e2e registry (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # No referrers API: exercises the tag-schema fallback.
+          - name: distribution
+            image: docker.io/library/registry:2
+          # Native referrers API.
+          - name: zot
+            image: ghcr.io/project-zot/zot-linux-amd64:latest
+    services:
+      registry:
+        image: ${{ matrix.image }}
+        ports:
+          - 5000:5000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --test registry
+        env:
+          APKG_TEST_REGISTRY: localhost:5000
+
+  toolchain:
+    name: e2e toolchain container + EE
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: docker.io/library/registry:2
+        ports:
+          - 5000:5000
+    env:
+      TOOLCHAIN: localhost/apkg-toolchain:ci
+      REGISTRY: localhost:5000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - name: Build toolchain image
+        run: podman build -f Containerfile.toolchain -t "$TOOLCHAIN" .
+      - name: Doctor
+        run: ./target/debug/apkg doctor --toolchain-image "$TOOLCHAIN" --registry "$REGISTRY" --insecure
+      - name: Collection via toolchain container
+        run: |
+          cp -r tests/fixtures/collection /tmp/collection
+          ./target/debug/apkg -v publish --path /tmp/collection --runtime container \
+            --toolchain-image "$TOOLCHAIN" --registry "$REGISTRY" --insecure
+          curl -fsS -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            "http://$REGISTRY/v2/collections/acme/demo/manifests/1.0.0" \
+            | jq -e '.artifactType == "application/vnd.ansible.collection"'
+      - name: EE via toolchain container
+        run: |
+          cp -r tests/fixtures/ee /tmp/ee
+          ./target/debug/apkg -v --json publish --path /tmp/ee --runtime container \
+            --toolchain-image "$TOOLCHAIN" --registry "$REGISTRY" --insecure | tee /tmp/ee.json
+          jq -e '[.published[].role] == ["image", "catalog"]' /tmp/ee.json
+          curl -fsS -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            "http://$REGISTRY/v2/ee/apkg-test-ee/manifests/0.0.1" \
+            | jq -e '.annotations["io.ansible.ee.collections"] | contains("ansible.utils:")'
+      - name: Inspect the built EE
+        run: |
+          ./target/debug/apkg inspect "$REGISTRY/ee/apkg-test-ee:0.0.1" \
+            | jq -e '.ansible.core_version | startswith("2.18")'
