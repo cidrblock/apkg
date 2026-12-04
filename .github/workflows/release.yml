@@ -94,6 +94,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          # Only the binary archives: build-push-action also uploads a
+          # *.dockerbuild record that is not a zip and fails the download.
+          pattern: "*-*-*"
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
