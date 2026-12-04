@@ -24,7 +24,8 @@ impl VersionSpec {
         if raw.is_empty() || raw == "latest" {
             return Ok(Self::Latest);
         }
-        if let Ok(v) = Version::parse(raw) {
+        let bare = raw.strip_prefix("==").map_or(raw, str::trim);
+        if let Ok(v) = Version::parse(bare) {
             return Ok(Self::Exact(v));
         }
         if raw.contains("!=") {

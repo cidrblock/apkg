@@ -140,3 +140,48 @@ fn deterministic_and_lenient() {
     let bad = collection("1.0.0-snapshot");
     assert!(wheel::build(&bad, &py, &source(), &mut Vec::new()).is_err());
 }
+
+#[test]
+fn editable_wheel() {
+    let mut archive = collection("1.2.0");
+    archive.files.clear();
+    let py = PythonRequirements {
+        requires: vec!["jmespath".into()],
+        ..PythonRequirements::default()
+    };
+    let w = wheel::build_editable(&archive, &py, &source(), "/w/src", &mut Vec::new()).unwrap();
+    assert_eq!(w.version, "1.2.0+editable");
+    assert_eq!(
+        w.file_name,
+        "ansible_collection_acme_demo-1.2.0+editable-py3-none-any.whl"
+    );
+    let files = unzip(&w.bytes);
+    let pth = &files["ansible_collection_acme_demo.pth"].0;
+    assert_eq!(pth.as_slice(), b"/w/src\n");
+    assert!(
+        !files.keys().any(|k| k.starts_with("ansible_collections/")),
+        "no collection files: {:?}",
+        files.keys()
+    );
+    let meta = String::from_utf8(
+        files["ansible_collection_acme_demo-1.2.0+editable.dist-info/METADATA"]
+            .0
+            .clone(),
+    )
+    .unwrap();
+    assert!(meta.contains("Version: 1.2.0+editable"), "{meta}");
+    assert!(meta.contains("Requires-Dist: jmespath"), "{meta}");
+
+    let local = wheel::build_editable(
+        &collection("1.0.0+b7"),
+        &py,
+        &source(),
+        "/w",
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(local.version, "1.0.0+b7.editable");
+    assert!(
+        wheel::build_editable(&archive, &py, &source(), "/a\nimport os", &mut Vec::new()).is_err()
+    );
+}

@@ -38,6 +38,8 @@ pub enum Target {
         repo: String,
         tag: RefTag,
     },
+    /// `-e DIR`: a local collection checkout, installed editable.
+    Editable(std::path::PathBuf),
 }
 
 impl Target {
@@ -77,6 +79,7 @@ impl Target {
                 RefTag::Tag(t) => format!("{host}/{repo}:{t}"),
                 RefTag::Digest(d) => format!("{host}/{repo}@{d}"),
             },
+            Self::Editable(dir) => format!("-e {}", dir.display()),
         }
     }
 }

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
@@ -22,11 +23,16 @@ pub struct File {
 /// of their target: wheels cannot hold symlinks, and a copy behaves the
 /// same for Ansible. Symlinks that point outside the archive or at a
 /// directory are dropped and listed in `skipped`.
+///
+/// For a local checkout (`apkg install -e`), `files` is empty and `local`
+/// is the directory: metadata is read from disk on demand and the files
+/// themselves stay where they are.
 #[derive(Debug, Clone)]
 pub struct Archive {
     pub files: BTreeMap<String, File>,
     pub info: CollectionInfo,
     pub skipped: Vec<String>,
+    pub local: Option<PathBuf>,
 }
 
 impl Archive {
@@ -87,14 +93,51 @@ impl Archive {
             files,
             info,
             skipped,
+            local: None,
+        })
+    }
+
+    /// A local collection checkout: `galaxy.yml` gives the metadata.
+    pub fn from_dir(dir: &std::path::Path) -> Result<Self> {
+        let dir = dir
+            .canonicalize()
+            .with_context(|| format!("{} not found", dir.display()))?;
+        let galaxy = dir.join("galaxy.yml");
+        let text = std::fs::read_to_string(&galaxy)
+            .with_context(|| format!("{} has no galaxy.yml", dir.display()))?;
+        let info: CollectionInfo =
+            yaml_serde::from_str(&text).with_context(|| format!("parsing {}", galaxy.display()))?;
+        if info.namespace.is_empty() || info.name.is_empty() || info.version.is_empty() {
+            bail!(
+                "{}: namespace, name and version are required",
+                galaxy.display()
+            );
+        }
+        Ok(Self {
+            files: BTreeMap::new(),
+            info,
+            skipped: Vec::new(),
+            local: Some(dir),
         })
     }
 
     /// File contents as UTF-8 text, if present.
     pub fn text(&self, path: &str) -> Option<String> {
+        if let Some(dir) = &self.local {
+            let bytes = std::fs::read(dir.join(clean_path(path).ok()?)).ok()?;
+            return Some(String::from_utf8_lossy(&bytes).into_owned());
+        }
         self.files
             .get(path)
             .map(|f| String::from_utf8_lossy(&f.data).into_owned())
+    }
+
+    /// Whether the collection has a file at `path` (already cleaned).
+    pub fn has(&self, path: &str) -> bool {
+        match &self.local {
+            Some(dir) => dir.join(path).is_file(),
+            None => self.files.contains_key(path),
+        }
     }
 
     /// `namespace.name`.

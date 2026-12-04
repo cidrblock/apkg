@@ -74,6 +74,8 @@ testable without Podman or a registry.
 | 29 | Collection archives are read into memory with every path normalized; `..` and absolute paths are refused, in-archive file symlinks become copies | Prevents writes outside the destination; wheels cannot hold symlinks anyway. Collections are small enough to hold in memory. |
 | 30 | Collection dependencies resolved breadth-first, highest match, no backtracking; conflicts are errors fixed from the command line | Matches ansible-galaxy's behaviour and keeps results predictable; collection graphs are shallow. The resolver is generic over a `Fetch` trait so it is unit-tested against an in-memory registry. |
 | 31 | `--venv` installs every wheel in one `uv pip install` by path, falling back to the venv's pip | One resolver run sees all collections' Python requirements together; paths (not names) mean collections can only come from the verified wheels. |
+| 32 | `-r` reads the ansible-galaxy requirements format only, no EE extension | ansible-galaxy rejects unknown top-level keys and types, so one file keeps working with both tools. |
+| 33 | `-e` installs an editable wheel holding a `.pth` (venv) or a symlink (`-p`); version `+editable` | No copy, edits are live; the local label makes uv/pip replace a registry install of the same version and vice versa. |
 
 ## Dependencies
 

@@ -12,7 +12,7 @@ fn collection_targets() {
         }
     );
     let exact = VersionSpec::Exact(semver::Version::new(1, 2, 0));
-    for raw in ["cisco.ios:1.2.0", "cisco.ios==1.2.0"] {
+    for raw in ["cisco.ios:1.2.0", "cisco.ios==1.2.0", "cisco.ios:==1.2.0"] {
         match Target::parse(raw).unwrap() {
             Target::Collection { spec, .. } => assert_eq!(spec, exact, "{raw}"),
             other => panic!("{raw}: {other:?}"),

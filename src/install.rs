@@ -24,8 +24,10 @@ pub mod archive;
 pub mod cache;
 mod collection;
 pub mod extract;
+pub mod local;
 pub mod pyreqs;
 mod report;
+pub mod requirements;
 pub mod resolve;
 pub(crate) mod source;
 pub mod target;
@@ -73,7 +75,7 @@ pub async fn install(
     cache: &Cache,
 ) -> Result<InstallReport> {
     if targets.is_empty() {
-        bail!("name at least one collection or EE to install");
+        bail!("name at least one collection or EE to install, or pass -r FILE or -e DIR");
     }
     let mut report = InstallReport {
         dry_run: opts.dry_run,
@@ -158,6 +160,15 @@ async fn classify(
             src.learn_fallback(&reg, repo, &fetched)?;
             Ok(Some(Root::Pinned(Box::new(fetched))))
         }
+        Target::Editable(dir) => {
+            if opts.collections_path.is_none() && opts.venv.is_none() {
+                bail!(
+                    "an editable install needs --venv <dir> or -p <dir> \
+                     (a wheel of a live checkout cannot be written with --wheel-dir)"
+                );
+            }
+            Ok(Some(Root::Pinned(Box::new(local::fetched(dir)?))))
+        }
     }
 }
 
@@ -169,33 +180,41 @@ fn install_collections(
     nodes: &[resolve::Node],
     report: &mut InstallReport,
 ) -> Result<()> {
+    let installer = venv::Installer::detect();
+    // The venv exists before any collection is handled: editable installs
+    // link into it.
+    let py = match &opts.venv {
+        Some(venv) if !opts.dry_run => Some(venv::prepare(&installer, venv, opts.create_venv)?),
+        _ => None,
+    };
     let ctx = collection::Ctx { opts, cache };
     let mut wheels = Vec::new();
-    let mut dists = Vec::new();
+    let mut reinstall = Vec::new();
     for node in nodes {
         let (item, wheel) = collection::install(&ctx, node)
             .with_context(|| format!("installing {} {}", node.fqcn(), node.version))?;
         if let Some(w) = wheel {
             wheels.push(w);
             let a = &node.fetched.archive.info;
-            dists.push(wheel::distribution_name(&a.namespace, &a.name));
+            // An editable checkout may have moved or changed requirements
+            // without a version bump: always reinstall it.
+            if opts.force || node.fetched.archive.local.is_some() {
+                reinstall.push(wheel::distribution_name(&a.namespace, &a.name));
+            }
         }
         report.items.push(item);
     }
     let Some(venv) = &opts.venv else {
         return Ok(());
     };
-    let installer = venv::Installer::detect();
     report.venv = Some(venv.display().to_string());
     report.installer = Some(installer.name().to_owned());
-    if opts.dry_run {
+    let Some(py) = py else {
         let py = venv::python(venv);
         let cmd = venv::install_command(&installer, &py, &[], &[]);
         report.command = Some(format!("{} <{} wheels>", cmd.display(), nodes.len()));
         return Ok(());
-    }
-    let py = venv::prepare(&installer, venv, opts.create_venv)?;
-    let reinstall = if opts.force { dists } else { Vec::new() };
+    };
     let cmd = venv::install_command(&installer, &py, &wheels, &reinstall);
     let step = ui::step(format!(
         "Installing {} into {}",
