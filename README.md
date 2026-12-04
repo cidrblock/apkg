@@ -30,11 +30,44 @@ can build without podman if `ansible-galaxy` is on your `PATH`.
 
 ## Quick start
 
+Try it end to end with the example EE in
+[cidrblock/apkg-ee-test](https://github.com/cidrblock/apkg-ee-test)
+(ansible-core 2.18 + `cisco.ios`). You need Linux with rootless `podman`
+(on macOS, a `podman machine`); no Python or Rust.
+
 ```sh
-apkg doctor --registry registry.internal/platform   # preflight
-apkg build                                           # build into .apkg-out/
-apkg publish --registry registry.internal/platform   # build and push
+# 1. Install apkg (Linux x86_64 shown; other builds are on the releases page)
+wget https://github.com/cidrblock/apkg/releases/download/v0.2.0/apkg-0.2.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.2.0-x86_64-unknown-linux-musl.tar.gz
+chmod +x apkg-0.2.0-x86_64-unknown-linux-musl/apkg
+sudo mv apkg-0.2.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+
+# 2. Get an EE definition
+git clone https://github.com/cidrblock/apkg-ee-test
+cd apkg-ee-test
+
+# 3. Log in to the registry (apkg reads podman's credentials)
+podman login quay.io
+
+# 4. Preflight
+apkg doctor --registry quay.io/YOUR_USER
+
+# 5. Build locally and list what is in the image
+apkg build
+apkg inspect localhost/apkg-ee-test:0.1.0
+
+# 6. Build and push the image with its catalog
+apkg publish --registry quay.io/YOUR_USER
+
+# 7. See what landed, with plain registry GET calls
+./show-manifests.sh quay.io/YOUR_USER/apkg-ee-test:0.1.0
 ```
+
+`show-manifests.sh` in that repo prints the image manifest and its
+`io.ansible.ee.*` annotations, the referrers list, the catalog referrer's
+manifest and a summary of the catalog. quay.io makes new repositories
+private; make it public, or set `REGISTRY_USER`/`REGISTRY_PASSWORD` for the
+script.
 
 `apkg` detects the project type from `execution-environment.yml` or
 `galaxy.yml` in `--path` (default `.`). A directory with both is an error.
