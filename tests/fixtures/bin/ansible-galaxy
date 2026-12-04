@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Stand-in for `ansible-galaxy collection build` used by apkg's tests.
+
+Supports only: ansible-galaxy collection build <src> --force --output-path <dir>
+and writes a tarball shaped like the real one (MANIFEST.json, FILES.json,
+README.md and the collection files).
+"""
+import io
+import json
+import os
+import sys
+import tarfile
+
+
+def parse_galaxy(path):
+    meta = {}
+    with open(path) as handle:
+        for line in handle:
+            if ":" in line and not line.startswith((" ", "-", "#")):
+                key, value = line.split(":", 1)
+                meta[key.strip()] = value.strip().strip("'\"")
+    return meta
+
+
+def main(argv):
+    if argv[:2] != ["collection", "build"]:
+        sys.stderr.write("fake ansible-galaxy: unsupported %r\n" % argv)
+        return 2
+    rest = argv[2:]
+    out = rest[rest.index("--output-path") + 1]
+    src = [a for a in rest if not a.startswith("-") and a != out][0]
+    meta = parse_galaxy(os.path.join(src, "galaxy.yml"))
+    info = {
+        "namespace": meta["namespace"],
+        "name": meta["name"],
+        "version": meta["version"],
+        "authors": ["Test Author"],
+        "readme": "README.md",
+        "tags": ["test"],
+        "description": meta.get("description"),
+        "license": ["MIT"],
+        "license_file": None,
+        "dependencies": {},
+        "repository": "https://example.invalid/repo",
+        "documentation": None,
+        "homepage": None,
+        "issues": None,
+    }
+    manifest = {"collection_info": info, "file_manifest_file": {"name": "FILES.json"}, "format": 1}
+    name = "%s-%s-%s.tar.gz" % (info["namespace"], info["name"], info["version"])
+    with tarfile.open(os.path.join(out, name), "w:gz") as tar:
+        for arc, data in (("MANIFEST.json", json.dumps(manifest)), ("FILES.json", "{}")):
+            blob = data.encode()
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(blob)
+            tar.addfile(ti, io.BytesIO(blob))
+        for root, _dirs, files in os.walk(src):
+            for f in sorted(files):
+                full = os.path.join(root, f)
+                rel = os.path.relpath(full, src)
+                if rel == "galaxy.yml":
+                    continue
+                tar.add(full, arcname=rel)
+    print("Created collection for %s.%s at %s" % (info["namespace"], info["name"], name))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

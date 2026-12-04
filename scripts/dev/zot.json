@@ -1,0 +1,6 @@
+{
+  "distSpecVersion": "1.1.0",
+  "storage": { "rootDirectory": "/tmp/apkg-zot" },
+  "http": { "address": "127.0.0.1", "port": "5000" },
+  "log": { "level": "warn" }
+}

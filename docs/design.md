@@ -1,0 +1,96 @@
+# apkg design
+
+Implements the "apkg — Unified Ansible Execution Environment & Collection
+OCI Packager" design document (2026-12-04). This file records the
+architecture as built and every decision that differs from or refines it.
+
+## Architecture
+
+```text
+src/
+├── main.rs           thin binary: parse, init tracing, run
+├── lib.rs            modules are public for integration tests
+├── cli.rs            clap definitions; cli/dispatch.rs runs subcommands
+├── config.rs         apkg.toml, env/flag precedence, registry + templates
+├── detect.rs         EE vs collection detection, YAML validation
+├── workspace.rs      project root, .apkg-out, shared annotations, tag rules
+├── runner.rs         CommandSpec, host-vs-container toolchain, HostFacts
+├── collection.rs     tarball reading, annotations, artifact assembly
+│   ├── stage.rs      copy source without .apkg-out/.git before building
+│   └── pipeline.rs   build + publish
+├── ee.rs             pure command/artifact construction for EEs
+│   └── pipeline.rs   create → podman build → introspect → push → attach
+├── catalog.rs        catalog.json schema, sentinel parsing, summary annotations
+├── auth.rs           Podman/Docker auth files and credential helpers
+├── oci.rs            manifests, digests, referrer fallback index (pure)
+│   └── client.rs     network calls via oci-client
+├── doctor.rs         preflight checks
+└── report.rs         human and JSON result output
+scripts/introspect.py embedded with include_str!
+```
+
+Rule of thumb: every module builds commands and manifests as plain values
+(`CommandSpec`, `Artifact`) that unit tests compare exactly; a small
+`pipeline`/`client` layer executes them. This keeps >90% of the logic
+testable without Podman or a registry.
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | `oci-client` instead of `oci-distribution` | `oci-distribution` is deprecated; `oci-client` is its renamed successor (same maintainers). |
+| 2 | rustls with the *ring* provider, no OpenSSL | Static musl and macOS builds without system libraries or cmake. ring is deprecated in rustls 0.23.48 for lacking post-quantum KX; acceptable for registry traffic, revisit with aws-lc-rs. |
+| 3 | apkg serializes manifests and pushes raw bytes | The digest apkg reports is exactly the stored digest; annotation edits preserve unknown fields. |
+| 4 | EE catalog attachment configurable: `both` (default), `referrer`, `annotations`, `none` | Design doc §8 leaves the portal's ingestion open. Annotations cap the collection list (8 KiB) because some registries limit manifest size; the referrer always has the full catalog. |
+| 5 | Referrers tag-schema fallback | Registries without the referrers API (distribution v2) still expose the catalog via the `sha256-<digest>` index, per the OCI distribution spec. |
+| 6 | EE images built and pushed with `--format oci` | Docker v2 manifests cannot carry annotations. |
+| 7 | Annotations added after push (re-push of the manifest) | The catalog only exists after the image is built; re-pushing the manifest leaves config and layers untouched. The tag moves to the annotated manifest. |
+| 8 | Introspection runs `--network=none --pull=never` with a world-readable temp script | It must not mutate or fetch anything; EEs run as a non-invoking uid. `inspect --pull` allows pulling. |
+| 9 | Collection built from a staged copy (`.apkg-out/src`) | `ansible-galaxy` would otherwise pack `.apkg-out` (previous tarballs) into the new tarball. |
+| 10 | Child process stdout goes to apkg's stderr | `--json` output on stdout stays parseable. |
+| 11 | `ANSIBLE_GALAXY_SERVER_*` passed as `-e NAME` | Values never appear in `ps` or logs. |
+| 12 | Default toolchain image `ghcr.io/cidrblock/apkg-toolchain:<apkg version>` | Binary and toolchain are released together from the same tag; no floating `latest` by default. |
+| 13 | Toolchain image sets `HOME`, `ANSIBLE_HOME`, caches under `/tmp` | `--userns=keep-id` runs as the host uid whose home does not exist in the image. |
+| 14 | EE without a registry is tagged `localhost/<ee_path>:<tag>` | Never collides with or shadows a remote image. |
+| 15 | `publish` removes `.apkg-out` on success unless `--keep-build-dir`; `build` keeps outputs but removes intermediates (context, stage) unless `--keep-build-dir` | Design doc milestone 4. |
+| 16 | Collection README pushed as a second layer (`text/markdown`) by default | Lets the portal render docs without unpacking the tarball; `include_readme = false` disables. |
+| 17 | No crates.io publish in v1; GitHub release binaries | Bradley's decision 2026-12-04. |
+| 18 | Native host architecture only | Design doc non-goal for v1. The toolchain image itself is multi-arch so arm64 hosts can use it. |
+| 19 | Introspection re-executes itself under the interpreter named in the `ansible-galaxy`/`ansible` shebang when `python3` cannot import ansible | The design runs `--entrypoint python3`, but on RHEL 9 bases that is the OS Python 3.9 while ansible-core is installed for 3.11; without this the catalog misses ansible-core and its Python packages. |
+
+## Dependencies
+
+| Crate | Why |
+|---|---|
+| clap | CLI parsing, env-aware value enums |
+| tokio | async runtime for oci-client |
+| oci-client | registry transport: blobs, manifests, referrers, token auth |
+| rustls | TLS provider selection (ring) for oci-client's reqwest |
+| serde, serde_json, toml, yaml_serde | apkg.toml, galaxy.yml, execution-environment.yml, catalog.json (`yaml_serde` is the maintained successor of `serde_yaml`) |
+| flate2, tar | read MANIFEST.json/README from collection tarballs |
+| sha2, hex | OCI digests |
+| base64 | decode `auth` entries in auth files |
+| anyhow, thiserror | error context for users |
+| tempfile | introspection script lifecycle; test fixtures |
+| chrono | RFC 3339 timestamps for annotations and catalogs |
+| tracing, tracing-subscriber | `-v` logging to stderr |
+
+## Testing
+
+- Unit tests per module: config precedence, detection, command lines for
+  every Podman call, auth lookup order and helpers, manifest shapes,
+  annotation truncation, referrer index merge, catalog parsing with noise.
+- `tests/cli.rs`: the binary end to end with a stand-in `ansible-galaxy`
+  (`tests/fixtures/bin`), including `--json` and `--dry-run`.
+- `tests/registry.rs` (needs `APKG_TEST_REGISTRY`): collection publish and
+  the EE attach path (annotate + referrer + discovery) against a real
+  registry.
+- CI `toolchain` job: builds `Containerfile.toolchain`, then publishes the
+  collection and EE fixtures through the container runtime with real
+  `ansible-galaxy`, `ansible-builder` and `podman`.
+
+## Open items (design doc §8)
+
+Media types, path templates and catalog attachment are configuration, with
+the design document's values as defaults. Confirm against the Automation
+Portal before production use; no code change is needed to adjust them.

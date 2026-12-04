@@ -1,0 +1,39 @@
+[package]
+name = "apkg"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Build and publish Ansible execution environments and collections as OCI artifacts"
+license = "MIT"
+repository = "https://github.com/cidrblock/apkg"
+readme = "README.md"
+authors = ["Bradley Thornton <bthornto@redhat.com>"]
+keywords = ["ansible", "oci", "execution-environment", "collection", "podman"]
+categories = ["command-line-utilities", "development-tools"]
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+flate2 = "1.1.11"
+hex = "0.4.3"
+oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tar = "0.4.46"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+yaml_serde = "0.10.7"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

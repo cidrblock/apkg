@@ -1,0 +1,183 @@
+# apkg
+
+Build and publish **Ansible execution environments (EEs)** and **Ansible
+collections** to an OCI registry, with the metadata the Automation Portal
+needs to discover them.
+
+`apkg` is one static Rust binary. The Python tools it relies on
+(`ansible-builder`, `ansible-galaxy`) run either from your `PATH` or inside a
+small pinned container, `apkg-toolchain`. Image builds use rootless `podman`
+on the host; collection artifacts are pushed natively, with no `oras`.
+
+```text
+execution-environment.yml ─► ansible-builder create ─► podman build ─► introspect ─► push image
+                                                                                     + catalog (annotations / referrer)
+galaxy.yml ───────────────► ansible-galaxy collection build ─────────────────────► push OCI artifact
+```
+
+## Install
+
+Download a binary from the
+[releases page](https://github.com/cidrblock/apkg/releases) (Linux x86_64 /
+aarch64, static musl; macOS x86_64 / arm64), or build from source:
+
+```sh
+cargo install --git https://github.com/cidrblock/apkg
+```
+
+Requirements: `podman` for EEs and for the container toolchain. Collections
+can build without podman if `ansible-galaxy` is on your `PATH`.
+
+## Quick start
+
+```sh
+apkg doctor --registry registry.internal/platform   # preflight
+apkg build                                           # build into .apkg-out/
+apkg publish --registry registry.internal/platform   # build and push
+```
+
+`apkg` detects the project type from `execution-environment.yml` or
+`galaxy.yml` in `--path` (default `.`). A directory with both is an error.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `apkg build [--path DIR] [--tag TAG] [--runtime auto\|container\|host] [--no-introspect] [--registry R] [--keep-build-dir]` | Collections: tarball + `catalog.json` in `.apkg-out/`. EEs: local image (tagged `localhost/ee/<name>:<tag>`, or under `--registry`) + `catalog.json`. |
+| `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
+| `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
+| `apkg doctor [--registry R] [--toolchain-image IMG]` | Checks podman, rootless/subuid setup, toolchain image, host tools, registry credentials and reachability. Exits non-zero on a failure. |
+
+Global flags: `--json` prints results as JSON on stdout; `-v`/`-vv` raise log
+detail on stderr (`RUST_LOG` also works). Tool output always goes to stderr,
+so stdout stays machine-readable.
+
+## Toolchain runtime
+
+| `--runtime` | Behaviour |
+|---|---|
+| `auto` (default) | Host `PATH` if the needed tool exists (for CI already running in `apkg-toolchain`), otherwise the container. |
+| `container` | Always `podman run --rm` the toolchain image. |
+| `host` | Always the host `PATH`; fails if the tool is missing. |
+
+In container mode the project is mounted at `/workspace` (with `:Z` on
+SELinux-enforcing hosts), `--userns=keep-id` is added on rootless Linux so
+outputs are owned by you, and any `ANSIBLE_GALAXY_SERVER_*` variables are
+passed through by name (values never appear on the command line).
+
+The image defaults to `ghcr.io/cidrblock/apkg-toolchain:<apkg version>`.
+Override with `--toolchain-image`, `APKG_TOOLCHAIN_IMAGE`, or `apkg.toml`.
+Build it yourself from [`Containerfile.toolchain`](Containerfile.toolchain).
+
+## Registry layout
+
+| Artifact | Default reference |
+|---|---|
+| EE | `<registry>/ee/<name>:<tag>` |
+| EE catalog | referrer of the EE manifest (untagged) |
+| Collection | `<registry>/collections/<namespace>/<name>:<version>` |
+
+`<registry>` may include a path prefix (`registry.internal/platform`). Tags
+are made OCI-safe (`1.0.0+build` → `1.0.0_build`). Both templates are
+configurable.
+
+## Configuration: `apkg.toml`
+
+Optional, in the project directory. Precedence: CLI flag › environment
+(`APKG_REGISTRY`, `APKG_RUNTIME`, `APKG_TOOLCHAIN_IMAGE`) › `apkg.toml` ›
+default. Unknown keys are rejected. Every key below shows its default.
+
+```toml
+[registry]
+url = "registry.internal/platform"   # no default; required for publish
+insecure = false                     # plain HTTP, no TLS verification
+ee_path = "ee/{name}"
+collection_path = "collections/{namespace}/{name}"
+
+[toolchain]
+image = "ghcr.io/cidrblock/apkg-toolchain:<version>"
+runtime = "auto"                     # auto | container | host
+
+[ee]
+name = "<directory name>"
+version = "latest"                   # image tag
+description = "..."
+maintainers = ["Jane <jane@example.com>"]
+catalog = "both"                     # both | referrer | annotations | none
+annotation_prefix = "io.ansible.ee"
+max_collections_annotation = 8192    # bytes; longer lists are truncated
+catalog_artifact_type = "application/vnd.ansible.ee.catalog.v1+json"
+
+[collection]
+artifact_type = "application/vnd.ansible.collection"
+config_media_type = "application/vnd.ansible.collection.manifest.v1+json"
+layer_media_type = "application/vnd.ansible.collection.tar+gzip"
+include_readme = true                # README as a second layer
+readme_media_type = "text/markdown"
+annotation_prefix = "io.ansible.collection"
+
+[annotations]                        # added to every pushed manifest
+"com.example.team" = "platform"
+```
+
+## What gets published
+
+**Collections**: an OCI image manifest with `artifactType`
+`application/vnd.ansible.collection`; config blob = the tarball's
+`MANIFEST.json`; layer 0 = the tarball; layer 1 = README (optional).
+Annotations: `org.opencontainers.image.{title,version,description,authors,licenses,url,source,documentation,created,revision}`
+plus `io.ansible.collection.{namespace,name,tags,dependencies,issues}`.
+
+**EEs**: the image is built with OCI annotations and labels
+(`title`, `version`, `description`, `authors`, `created`, `revision`) and
+pushed in OCI format. After an introspection pass the catalog is attached
+per `[ee] catalog`:
+
+- *annotations*: the image manifest is re-pushed with
+  `io.ansible.ee.{ansible-core.version,python.version,os,collections,collections.count,catalog.schema-version}`
+  (`collections` is `ns.name:version,...`, truncated at a whole entry with
+  `collections.truncated=true` when over the limit).
+- *referrer*: `catalog.json` is pushed as an artifact whose `subject` is the
+  image manifest. On registries without the referrers API, apkg maintains
+  the OCI tag-schema fallback index (`sha256-<digest>`).
+
+The catalog schema (`schema_version` 1.0) lists OS release, Python version
+and packages, `ansible-core` version, installed collections, and system
+packages (rpm, dpkg or apk). See [docs/design.md](docs/design.md).
+
+## Registry credentials
+
+Read from Podman/Docker auth files, in Podman's order:
+`$REGISTRY_AUTH_FILE`, `$XDG_RUNTIME_DIR/containers/auth.json`,
+`~/.config/containers/auth.json`, `$DOCKER_CONFIG/config.json` /
+`~/.docker/config.json`. Inline `auth`, `username`/`password`,
+`identitytoken` and Docker credential helpers are supported. Log in with
+`podman login` as usual.
+
+## CI example (GitHub Actions)
+
+```yaml
+- run: podman login -u "$USER" -p "$TOKEN" registry.internal
+- run: apkg publish --registry registry.internal/platform --json > publish.json
+```
+
+## Development
+
+```sh
+scripts/dev/check.sh                         # fmt, clippy -D warnings, tests
+zot serve scripts/dev/zot.json &             # local registry on :5000
+APKG_TEST_REGISTRY=127.0.0.1:5000 cargo test --test registry
+```
+
+Unit tests need nothing external. `tests/cli.rs` drives the binary with a
+stand-in `ansible-galaxy`. CI additionally runs the registry tests against
+`distribution/registry` (fallback referrers) and zot (native referrers), and
+builds the toolchain image to publish a real collection and EE end to end.
+
+Releases: push a `vX.Y.Z` tag matching `Cargo.toml`; Actions builds the
+binaries, publishes `ghcr.io/cidrblock/apkg-toolchain:X.Y.Z`, and creates the
+GitHub release.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,9 @@
+namespace: acme
+name: demo
+version: 1.0.0
+description: Demo collection for apkg tests
+readme: README.md
+authors:
+  - Test Author
+license:
+  - MIT
