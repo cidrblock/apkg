@@ -86,8 +86,31 @@ script.
 comma-separated) for EEs; `publish` also takes `--no-index`.
 
 Global flags: `--json` prints results as JSON on stdout; `-v`/`-vv` raise log
-detail on stderr (`RUST_LOG` also works). Tool output always goes to stderr,
-so stdout stays machine-readable.
+detail on stderr (`RUST_LOG` also works). Progress and tool output go to
+stderr, so stdout stays machine-readable.
+
+### Output
+
+apkg shows one line per step instead of the raw output of
+`ansible-builder`, `podman` and `ansible-galaxy`:
+
+```text
+✔ Generating build context  ansible-builder  6.1s
+✔ Building quay.io/me/apkg-ee-test:0.1.0  2m 41s
+✔ Inspecting contents  ansible-core 2.18.20 · 3 collections · 37 Python packages · 164 system packages  4.3s
+✔ Pushing quay.io/me/apkg-ee-test:0.1.0  sha256:3f1c9a0b2d4e · catalog attached  18.2s
+✔ ee published: quay.io/me/apkg-ee-test:0.1.0
+```
+
+- **In a terminal**, the running step has a spinner, a timer and the tool's
+  latest output line (`STEP 7/14: RUN …`).
+- **When piped or in CI**, each step prints a line when it starts and when
+  it ends.
+- **`-v`** streams the tools' full output under each step heading.
+- **On failure**, apkg prints the failing step's last 25 output lines and
+  saves everything to `.apkg-out/apkg.log`.
+
+Colors follow `NO_COLOR` and `CLICOLOR`/`CLICOLOR_FORCE`.
 
 ## Toolchain runtime
 

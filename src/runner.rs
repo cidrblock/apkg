@@ -6,6 +6,7 @@
 //! values so their construction is unit-testable without Podman.
 
 use std::ffi::OsString;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -71,6 +72,14 @@ impl CommandSpec {
             .join(" ")
     }
 
+    /// Program plus its subcommand, e.g. `podman build`, for messages.
+    pub fn short_name(&self) -> String {
+        match self.args.first().filter(|a| !a.starts_with('-')) {
+            Some(sub) => format!("{} {sub}", self.program),
+            None => self.program.clone(),
+        }
+    }
+
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
         cmd.args(&self.args);
@@ -80,45 +89,56 @@ impl CommandSpec {
         cmd
     }
 
-    /// Run with the child's stdout and stderr both sent to our stderr, so
-    /// apkg's own stdout carries only its report; fail on non-zero exit.
+    /// Run and fail on non-zero exit. The child's output goes to
+    /// [`crate::ui`]: summarized on the step's spinner, shown in full with
+    /// `-v`, and saved to the failure log.
     pub fn run(&self) -> Result<()> {
-        tracing::info!("$ {}", self.display());
-        let status = self
-            .command()
-            .stdin(Stdio::null())
-            .stdout(std::io::stderr())
-            .status()
-            .with_context(|| {
-                format!(
-                    "failed to start '{}' (is it installed and on PATH?)",
-                    self.program
-                )
-            })?;
-        if !status.success() {
-            bail!("'{}' failed with {status}", self.display());
-        }
-        Ok(())
+        self.exec(false).map(|_| ())
     }
 
-    /// Run capturing stdout (stderr inherited); fail on non-zero exit.
+    /// Run capturing stdout; stderr goes to [`crate::ui`]. Fail on
+    /// non-zero exit.
     pub fn output(&self) -> Result<String> {
+        self.exec(true)
+    }
+
+    fn exec(&self, capture_stdout: bool) -> Result<String> {
         tracing::info!("$ {}", self.display());
-        let out = self
+        crate::ui::command(&self.display());
+        let mut child = self
             .command()
             .stdin(Stdio::null())
-            .stderr(Stdio::inherit())
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .with_context(|| {
                 format!(
                     "failed to start '{}' (is it installed and on PATH?)",
                     self.program
                 )
             })?;
-        if !out.status.success() {
-            bail!("'{}' failed with {}", self.display(), out.status);
+        let stderr = child.stderr.take().map(forward_lines);
+        let mut captured = Vec::new();
+        if let Some(mut out) = child.stdout.take() {
+            if capture_stdout {
+                out.read_to_end(&mut captured)
+                    .context("reading command output")?;
+            } else {
+                forward_lines(out)
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("output reader panicked"))?;
+            }
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        if let Some(t) = stderr {
+            t.join()
+                .map_err(|_| anyhow::anyhow!("output reader panicked"))?;
+        }
+        let status = child.wait().context("waiting for command")?;
+        if !status.success() {
+            // The full command line is in the log; name just the tool.
+            bail!("{} failed ({status})", self.short_name());
+        }
+        Ok(String::from_utf8_lossy(&captured).into_owned())
     }
 
     /// Run capturing stdout+stderr; report success instead of failing.
@@ -129,6 +149,25 @@ impl CommandSpec {
         text.push_str(&String::from_utf8_lossy(&out.stderr));
         Some((out.status.success(), text))
     }
+}
+
+/// Send each line read from `pipe` to [`crate::ui::output_line`] on a
+/// background thread. Invalid UTF-8 is replaced rather than dropped.
+fn forward_lines<R: std::io::Read + Send + 'static>(pipe: R) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&buf);
+                    crate::ui::output_line(line.trim_end_matches(['\n', '\r']));
+                }
+            }
+        }
+    })
 }
 
 /// Host properties that change how containers are invoked.
@@ -294,6 +333,14 @@ fn passthrough_from(keys: impl Iterator<Item = OsString>) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn short_names() {
+        let s = CommandSpec::new("podman").args(["build", "-t", "x"]);
+        assert_eq!(s.short_name(), "podman build");
+        let s = CommandSpec::new("podman").args(["--remote", "push"]);
+        assert_eq!(s.short_name(), "podman");
+    }
+
     const LINUX_SELINUX: HostFacts = HostFacts {
         linux: true,
         selinux_enforcing: true,
@@ -447,7 +494,8 @@ mod tests {
         assert!(ok.probe().unwrap().0);
         let bad = CommandSpec::new("sh").args(["-c", "exit 3"]);
         assert!(bad.output().is_err());
-        assert!(bad.run().is_err());
+        let err = bad.run().unwrap_err().to_string();
+        assert!(err.starts_with("sh") && err.contains("failed"), "{err}");
         assert!(
             CommandSpec::new("definitely-not-a-binary-apkg")
                 .probe()

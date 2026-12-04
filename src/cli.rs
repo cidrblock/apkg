@@ -159,10 +159,24 @@ pub fn init_tracing(verbose: u8) {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(format!("apkg={level}")));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_writer(crate::ui::LogWriter)
         .with_target(false)
         .without_time()
         .try_init();
+}
+
+/// Print a failed run's error, with where the full tool output was saved.
+pub fn report_error(e: &anyhow::Error) {
+    use console::style;
+    eprintln!("{} {e:#}", style("error:").for_stderr().red().bold());
+    if let Some(log) = crate::ui::save_log() {
+        eprintln!(
+            "  {} {}  {}",
+            style("full output:").for_stderr().dim(),
+            log.display(),
+            style("(or rerun with -v to stream it)").for_stderr().dim()
+        );
+    }
 }
 
 fn env(name: &str) -> Option<String> {

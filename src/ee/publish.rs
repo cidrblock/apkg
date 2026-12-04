@@ -13,6 +13,7 @@ use crate::config::{EeConfig, Registry};
 use crate::oci::{self, INDEX_MEDIA_TYPE, MANIFEST_MEDIA_TYPE, OciClient, Pushed};
 use crate::platform::Platform;
 use crate::report::{Published, Report};
+use crate::ui;
 use crate::workspace::{self, Workspace};
 
 /// One platform image that goes into an index.
@@ -65,11 +66,13 @@ pub async fn publish(
     let client = OciClient::new(registry)?;
     let mut members = Vec::new();
     for img in &built.images {
+        let step = ui::step(format!("Pushing {}", img.image));
         push_command(&img.image, registry.insecure).run()?;
         let platform = img.platform.as_ref();
         let catalog = img.catalog.as_ref();
         let (pushed, published) =
             finish_image(&client, ee, &target.repo, &img.tag, catalog, platform).await?;
+        step.done_with(&attached(&pushed, &published));
         report.published.extend(published);
         if let Some(p) = platform {
             members.push(Member {
@@ -80,11 +83,29 @@ pub async fn publish(
         }
     }
     if push_index {
+        let step = ui::step(format!("Pushing image index {}", target.image));
         let base = ws.base_annotations(&workspace::now_rfc3339());
         let published = push_image_index(&client, ee, &base, target, &members).await?;
+        step.done_with(&format!("{} platforms", members.len()));
         report.published.extend(published);
     }
     Ok(report)
+}
+
+/// Progress detail for a pushed image: short digest, plus "catalog
+/// attached" when a catalog referrer was pushed.
+fn attached(image: &Pushed, published: &[Published]) -> String {
+    let short = short_digest(&image.digest);
+    if published.iter().any(|p| p.role == "catalog") {
+        format!("{short} · catalog attached")
+    } else {
+        short.to_owned()
+    }
+}
+
+/// `sha256:` plus the first 12 hex digits.
+pub fn short_digest(digest: &str) -> &str {
+    digest.get(..19).unwrap_or(digest)
 }
 
 /// Dry-run description of the index push.

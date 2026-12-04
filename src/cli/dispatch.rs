@@ -56,6 +56,7 @@ pub(super) fn workspace(args: &ProjectArgs) -> Result<(Workspace, Project)> {
         runner::which(t).is_some()
     })?;
     tracing::info!("toolchain: {toolchain:?}");
+    crate::ui::set_log_dir(&root.join(workspace::OUT_DIR));
     let ws = Workspace {
         root,
         config,

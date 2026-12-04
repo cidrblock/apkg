@@ -15,6 +15,7 @@ use crate::detect::EeProject;
 use crate::platform::Platform;
 use crate::report::{ImageReport, Report};
 use crate::runner::HostFacts;
+use crate::ui;
 use crate::workspace::{self, Workspace};
 
 /// One locally built image: the native build, or one platform of a
@@ -102,7 +103,9 @@ pub fn build(
 
     let args = create_args(&project.file);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let step = ui::step("Generating build context");
     ws.tool("ansible-builder", &args).run()?;
+    step.done_with("ansible-builder");
 
     let annotations = build_annotations(
         &ws.config.ee,
@@ -112,8 +115,14 @@ pub fn build(
     let mut images = Vec::new();
     let mut built = Ok(());
     for (platform, image, tag) in plan(&target, platforms) {
+        let title = match &platform {
+            Some(p) => format!("Building {image} ({p})"),
+            None => format!("Building {image}"),
+        };
+        let step = ui::step(title);
         let run = build_command(&ws.root, &image, platform.as_ref(), &annotations).run();
         if let Err(e) = run {
+            drop(step);
             built = Err(match &platform {
                 Some(p) => e.context(format!(
                     "building for {p}; a non-native platform needs qemu-user-static \
@@ -123,6 +132,7 @@ pub fn build(
             });
             break;
         }
+        step.done();
         images.push(BuiltImage {
             platform,
             image,
@@ -138,7 +148,13 @@ pub fn build(
 
     if introspect_image {
         for img in &mut images {
+            let title = match &img.platform {
+                Some(p) => format!("Inspecting contents ({p})"),
+                None => "Inspecting contents".to_owned(),
+            };
+            let step = ui::step(title);
             let mut catalog = introspect_platform(&img.image, false, img.platform.as_ref())?;
+            step.done_with(&catalog_summary(&catalog));
             let path = match &img.platform {
                 None => ws.write_catalog(&catalog)?,
                 Some(p) => {
@@ -151,6 +167,24 @@ pub fn build(
         }
     }
     Ok(BuiltEe { target, images })
+}
+
+/// One-line summary of a catalog for progress output.
+pub(crate) fn catalog_summary(c: &EeCatalog) -> String {
+    let plural = |n: usize, one: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {one}s")
+        }
+    };
+    format!(
+        "ansible-core {} · {} · {} · {}",
+        c.ansible.core_version,
+        plural(c.ansible.collections.len(), "collection"),
+        plural(c.python.packages.len(), "Python package"),
+        plural(c.system_packages.len(), "system package"),
+    )
 }
 
 /// Run the embedded introspection script inside `image` and parse its

@@ -18,6 +18,7 @@ use crate::config::{Config, EeConfig, Registry};
 use crate::oci::{self, OciClient};
 use crate::platform::Platform;
 use crate::report::Report;
+use crate::ui;
 use crate::workspace;
 
 /// Push the index over `platforms` for the EE configured at `root`. Each
@@ -51,7 +52,9 @@ pub async fn publish_index_from_registry(
         members.push(read_member(&client, &config.ee, &target, p).await?);
     }
     let base = workspace::base_annotations(root, config, &workspace::now_rfc3339());
+    let step = ui::step(format!("Pushing image index {}", target.image));
     report.published = push_image_index(&client, &config.ee, &base, &target, &members).await?;
+    step.done_with(&format!("{} platforms", members.len()));
     Ok(report)
 }
 
