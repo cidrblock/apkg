@@ -56,6 +56,7 @@ testable without Podman or a registry.
 | 16 | Collection README pushed as a second layer (`text/markdown`) by default | Lets the portal render docs without unpacking the tarball; `include_readme = false` disables. |
 | 17 | No crates.io publish in v1; GitHub release binaries | Bradley's decision 2026-12-04. |
 | 18 | Native host architecture only | Design doc non-goal for v1. The toolchain image itself is multi-arch so arm64 hosts can use it. |
+| 19 | Introspection re-executes itself under the interpreter named in the `ansible-galaxy`/`ansible` shebang when `python3` cannot import ansible | The design runs `--entrypoint python3`, but on RHEL 9 bases that is the OS Python 3.9 while ansible-core is installed for 3.11; without this the catalog misses ansible-core and its Python packages. |
 
 ## Dependencies
 

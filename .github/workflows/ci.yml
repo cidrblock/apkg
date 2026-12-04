@@ -95,4 +95,5 @@ jobs:
       - name: Inspect the built EE
         run: |
           ./target/debug/apkg inspect "$REGISTRY/ee/apkg-test-ee:0.0.1" \
-            | jq -e '.ansible.core_version | startswith("2.18")'
+            | tee /tmp/catalog.json | jq -e '.ansible.core_version | startswith("2.18")'
+          jq -e '.python.version | startswith("3.11")' /tmp/catalog.json

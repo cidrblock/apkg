@@ -18,6 +18,7 @@ import sys
 SCHEMA_VERSION = "1.0"
 BEGIN = "---BEGIN_APKG_INTROSPECT---"
 END = "---END_APKG_INTROSPECT---"
+REEXEC_GUARD = "APKG_INTROSPECT_REEXEC"
 DEFAULT_COLLECTION_PATHS = [
     "/usr/share/ansible/collections",
     os.path.expanduser("~/.ansible/collections"),
@@ -177,7 +178,53 @@ def core_version(packages):
         return ""
 
 
+def ansible_interpreter():
+    """Interpreter that runs ``ansible``, from a console script's shebang.
+
+    ``python3`` on PATH is often the OS Python while ansible-core lives in
+    another one (e.g. /usr/bin/python3.11 on a RHEL 9 base).
+    """
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        for tool in ("ansible-galaxy", "ansible"):
+            candidate = os.path.join(directory, tool)
+            try:
+                with open(candidate, "rb") as handle:
+                    first = handle.readline().decode("utf-8", "replace").strip()
+            except (IOError, OSError):
+                continue
+            if not first.startswith("#!"):
+                continue
+            parts = first[2:].split()
+            if parts and os.path.basename(parts[0]) == "env" and len(parts) > 1:
+                return parts[1]
+            if parts:
+                return parts[0]
+    return None
+
+
+def reexec_under_ansible_python():
+    """Re-run this script under ansible's interpreter if ours lacks ansible."""
+    if os.environ.get(REEXEC_GUARD):
+        return
+    try:
+        import ansible  # noqa: F401
+        return
+    except ImportError:
+        pass
+    interpreter = ansible_interpreter()
+    # Compare unresolved paths: a venv python is a symlink to its base
+    # interpreter but has different site-packages.
+    if not interpreter or os.path.abspath(interpreter) == os.path.abspath(sys.executable):
+        return
+    os.environ[REEXEC_GUARD] = "1"
+    try:
+        os.execvp(interpreter, [interpreter, os.path.abspath(__file__)] + sys.argv[1:])
+    except OSError:
+        return
+
+
 def main():
+    reexec_under_ansible_python()
     packages = python_packages()
     collections = walk_collections(collection_paths())
     if not collections:
