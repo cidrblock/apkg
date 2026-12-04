@@ -23,7 +23,7 @@ use crate::config::Registry;
 /// macOS targets without cmake/clang, and registry traffic does not need
 /// PQ key exchange. Revisit when moving to aws-lc-rs.
 #[allow(deprecated)]
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

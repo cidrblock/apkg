@@ -45,6 +45,8 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Install collections and EEs from an OCI registry.
     Install(InstallArgs),
+    /// Replace this binary with the latest (or a given) GitHub release.
+    SelfUpdate(SelfUpdateArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -176,6 +178,20 @@ pub struct InstallArgs {
     pub path: PathBuf,
     #[command(flatten)]
     pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SelfUpdateArgs {
+    /// Only report whether another version is available; change nothing.
+    #[arg(long)]
+    pub check: bool,
+    /// Install this version (e.g. 0.6.0) instead of the latest; may be a
+    /// downgrade.
+    #[arg(long, value_name = "VERSION")]
+    pub version: Option<semver::Version>,
+    /// Reinstall even if already at that version.
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]

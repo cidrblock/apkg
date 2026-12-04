@@ -12,6 +12,7 @@ use oci_client::manifest::{ImageIndexEntry, OciDescriptor, OciImageIndex, OciIma
 use sha2::{Digest, Sha256};
 
 mod client;
+pub(crate) use client::install_crypto_provider;
 pub use client::{OciClient, RawManifest};
 
 pub const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";

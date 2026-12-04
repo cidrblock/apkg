@@ -25,6 +25,20 @@ aarch64, static musl; macOS x86_64 / arm64), or build from source:
 cargo install --git https://github.com/cidrblock/apkg
 ```
 
+Update a release binary in place:
+
+```sh
+apkg self-update            # latest release, if newer
+apkg self-update --check    # only report
+apkg self-update --version 0.6.0   # a specific version (may be older)
+```
+
+It downloads the archive for this platform, checks it against the release's
+`.sha256`, runs the new binary once, then swaps it in atomically. If the
+binary's directory is not writable, rerun with permission to write there
+(e.g. `sudo`). A source build on Linux (glibc) takes the static musl
+release. `GH_TOKEN`/`GITHUB_TOKEN`, if set, only raise GitHub's rate limit.
+
 Requirements: `podman` for EEs and for the container toolchain. Collections
 can build without podman if `ansible-galaxy` is on your `PATH`.
 
@@ -81,6 +95,7 @@ script.
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
 | `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [-p DIR] [--wheel-dir DIR] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
+| `apkg self-update [--check] [--version V] [--force]` | Replaces this binary with the newest (or given) GitHub release, after checking its `.sha256` and running it once. |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
 `build` and `publish` take `--platform os/arch[/variant]` (repeatable or
