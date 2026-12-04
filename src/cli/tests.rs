@@ -66,6 +66,7 @@ fn workspace_resolves_host_runtime_when_requested() {
         toolchain_image: Some("img:1".into()),
         no_introspect: false,
         keep_build_dir: false,
+        platforms: Vec::new(),
     };
     let (ws, project) = dispatch::workspace(&args).unwrap();
     assert!(matches!(project, Project::Collection(_)));

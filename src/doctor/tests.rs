@@ -44,3 +44,22 @@ async fn unreachable_registry_fails() {
     let checks = registry_checks(Some(&r)).await;
     assert_eq!(checks.last().unwrap().status, Status::Fail);
 }
+
+#[test]
+fn emulation_checks() {
+    let amd: Platform = "linux/amd64".parse().unwrap();
+    let arm: Platform = "linux/arm64".parse().unwrap();
+    let both = [amd.clone(), arm.clone()];
+    assert!(emulation_check(&[], &amd, true, &[]).is_none());
+    let c = emulation_check(std::slice::from_ref(&amd), &amd, true, &[]).unwrap();
+    assert_eq!(c.status, Status::Ok);
+    let c = emulation_check(&both, &amd, true, &[]).unwrap();
+    assert_eq!(c.status, Status::Warn);
+    assert!(c.detail.contains("linux/arm64"), "{}", c.detail);
+    let c = emulation_check(&both, &amd, true, &["qemu-aarch64".into()]).unwrap();
+    assert_eq!(c.status, Status::Ok);
+    let c = emulation_check(&both, &arm, true, &["qemu-x86_64".into()]).unwrap();
+    assert_eq!(c.status, Status::Ok);
+    let c = emulation_check(&both, &arm, false, &[]).unwrap();
+    assert_eq!(c.status, Status::Ok);
+}

@@ -54,7 +54,16 @@ impl Workspace {
 
     /// Write `catalog.json` into the build directory.
     pub fn write_catalog<T: serde::Serialize>(&self, catalog: &T) -> Result<PathBuf> {
-        let path = self.ensure_out_dir()?.join(CATALOG_FILE);
+        self.write_catalog_as(CATALOG_FILE, catalog)
+    }
+
+    /// Write a catalog under `name` in the build directory.
+    pub fn write_catalog_as<T: serde::Serialize>(
+        &self,
+        name: &str,
+        catalog: &T,
+    ) -> Result<PathBuf> {
+        let path = self.ensure_out_dir()?.join(name);
         let mut text = serde_json::to_string_pretty(catalog)?;
         text.push('\n');
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
@@ -65,14 +74,24 @@ impl Workspace {
     /// time, Git revision when available, then `[annotations]` from
     /// `apkg.toml` (which win).
     pub fn base_annotations(&self, now: &str) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
-        out.insert("org.opencontainers.image.created".into(), now.to_owned());
-        if let Some(rev) = git_revision(&self.root) {
-            out.insert("org.opencontainers.image.revision".into(), rev);
-        }
-        out.extend(self.config.annotations.clone());
-        out
+        base_annotations(&self.root, &self.config, now)
     }
+}
+
+/// See [`Workspace::base_annotations`]; usable without a toolchain.
+pub fn base_annotations(root: &Path, config: &Config, now: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    out.insert("org.opencontainers.image.created".into(), now.to_owned());
+    if let Some(rev) = git_revision(root) {
+        out.insert("org.opencontainers.image.revision".into(), rev);
+    }
+    out.extend(config.annotations.clone());
+    out
+}
+
+/// Catalog file name for one platform of a multi-platform EE build.
+pub fn platform_catalog_file(suffix: &str) -> String {
+    format!("catalog-{suffix}.json")
 }
 
 /// `git rev-parse HEAD` for `root`, if it is inside a Git work tree.

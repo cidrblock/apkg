@@ -139,3 +139,121 @@ fn annotate_and_referrer_round_trip() {
         "catalog referrer discoverable"
     );
 }
+
+/// Push a stand-in platform image (config + one layer) with a catalog
+/// referrer, as `apkg publish --platform … --no-index` leaves it.
+fn push_platform_image(
+    rt: &tokio::runtime::Runtime,
+    client: &OciClient,
+    repo: &str,
+    tag: &str,
+    arch: &str,
+    core: &str,
+) {
+    let image = Artifact {
+        artifact_type: None,
+        config: Blob::new(
+            format!(r#"{{"architecture":"{arch}","os":"linux"}}"#).into_bytes(),
+            "application/vnd.oci.image.config.v1+json",
+        ),
+        layers: vec![Blob::new(
+            format!("layer-{arch}").into_bytes(),
+            "application/vnd.oci.image.layer.v1.tar",
+        )],
+        annotations: BTreeMap::new(),
+        subject: None,
+    };
+    let pushed = rt
+        .block_on(client.push_artifact(repo, Some(tag), &image))
+        .unwrap();
+    let catalog = apkg::catalog::EeCatalog {
+        schema_version: "1.0".into(),
+        platform: Some(format!("linux/{arch}")),
+        ansible: apkg::catalog::AnsibleInfo {
+            core_version: core.into(),
+            collections: vec![],
+        },
+        ..Default::default()
+    };
+    let ee = apkg::config::EeConfig::default();
+    let referrer =
+        apkg::ee::catalog_referrer(&catalog, &ee, pushed.descriptor(), "2026-12-04T00:00:00Z")
+            .unwrap();
+    rt.block_on(client.push_artifact(repo, None, &referrer))
+        .unwrap();
+}
+
+#[test]
+fn index_joins_platform_images() {
+    let reg = registry_or_skip!();
+    let prefix = unique("idx");
+    let registry = Registry::parse(&format!("http://{reg}/{prefix}"), true).unwrap();
+    let client = OciClient::new(&registry).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let repo = "ee/multi";
+    push_platform_image(&rt, &client, repo, "1.0-amd64", "amd64", "2.18.1");
+    push_platform_image(&rt, &client, repo, "1.0-arm64", "arm64", "2.18.1");
+    // Mislabelled: an amd64 image under the arm/v7 tag.
+    push_platform_image(&rt, &client, repo, "1.0-arm-v7", "amd64", "2.18.1");
+
+    let home = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    std::fs::write(proj.path().join("apkg.toml"), "[ee]\nname = \"multi\"\n").unwrap();
+    let index = |platforms: &str| {
+        apkg(home.path())
+            .args([
+                "--json",
+                "index",
+                "--insecure",
+                "--tag",
+                "1.0",
+                "--registry",
+            ])
+            .arg(format!("{reg}/{prefix}"))
+            .arg("--path")
+            .arg(proj.path())
+            .args(["--platform", platforms])
+            .output()
+            .unwrap()
+    };
+
+    let out = ok(index("linux/amd64,linux/arm64"));
+    let r: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let roles: Vec<&str> = r["published"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["index", "catalog"]);
+
+    let idx = rt.block_on(client.pull_index(repo, "1.0")).unwrap();
+    assert_eq!(idx.manifests.len(), 2);
+    let raw = rt
+        .block_on(client.pull_manifest_raw(repo, "1.0-arm64"))
+        .unwrap();
+    assert_eq!(idx.manifests[1].digest, apkg::oci::sha256_digest(&raw));
+    let ann = idx.annotations.unwrap();
+    assert_eq!(ann["io.ansible.ee.platforms"], "linux/amd64,linux/arm64");
+    assert!(ann.values().any(|v| v == "2.18.1"), "{ann:?}");
+
+    let index_digest = r["published"][0]["digest"].as_str().unwrap().to_owned();
+    let ee = apkg::config::EeConfig::default();
+    let found = rt
+        .block_on(client.discover(repo, &index_digest, &ee.catalog_artifact_type))
+        .unwrap();
+    assert_eq!(found.len(), 1, "index catalog referrer discoverable");
+
+    let bad = index("linux/arm/v7");
+    assert!(!bad.status.success());
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        err.contains("built for linux/amd64, not linux/arm/v7"),
+        "{err}"
+    );
+
+    let missing = index("linux/s390x");
+    assert!(!missing.status.success());
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("--no-index"), "{err}");
+}

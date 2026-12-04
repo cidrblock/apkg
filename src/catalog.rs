@@ -21,6 +21,10 @@ pub struct EeCatalog {
     pub ansible: AnsibleInfo,
     #[serde(default)]
     pub system_packages: Vec<Package>,
+    /// `os/arch[/variant]` the image was built for; set by apkg for
+    /// multi-platform builds, absent for native ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -137,6 +141,7 @@ mod tests {
 
     fn sample() -> EeCatalog {
         EeCatalog {
+            platform: None,
             schema_version: "1.0".into(),
             collected_at: "2026-12-04T17:00:00Z".into(),
             os: OsInfo {

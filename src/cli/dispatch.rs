@@ -9,6 +9,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         Command::Build(args) => print_report(&build(&args)?, json)?,
         Command::Publish(args) => print_report(&publish(&args)?, json)?,
         Command::Inspect(args) => println!("{}", inspect(&args)?),
+        Command::Index(args) => print_report(&index(&args)?, json)?,
         Command::Doctor(args) => {
             let report = doctor(&args)?;
             if json {
@@ -63,11 +64,28 @@ pub(super) fn workspace(args: &ProjectArgs) -> Result<(Workspace, Project)> {
     Ok((ws, project))
 }
 
+/// Platforms from flags, else `[ee] platforms`; empty means native.
+fn platforms(flags: &[String], config: &Config) -> Result<Vec<Platform>> {
+    if flags.is_empty() {
+        Platform::parse_list(&config.ee.platforms)
+    } else {
+        Platform::parse_list(flags)
+    }
+}
+
+fn no_platform_flag_for_collections(p: &ProjectArgs) -> Result<()> {
+    if !p.platforms.is_empty() {
+        anyhow::bail!("--platform applies only to execution environments");
+    }
+    Ok(())
+}
+
 fn build(args: &BuildArgs) -> Result<Report> {
     let (ws, project) = workspace(&args.project)?;
     let p = &args.project;
     match &project {
         Project::Collection(c) => {
+            no_platform_flag_for_collections(p)?;
             let tarball = crate::collection::build(&ws, c)?;
             let info = &tarball.info;
             let mut report = Report::new(
@@ -94,12 +112,12 @@ fn build(args: &BuildArgs) -> Result<Report> {
                 e,
                 registry.as_ref(),
                 p.tag.as_deref(),
+                &platforms(&p.platforms, &ws.config)?,
                 !p.no_introspect,
                 p.keep_build_dir,
             )?;
             let mut report = Report::new("ee", built.target.image.clone());
-            report.local = Some(built.target.image.clone());
-            report.catalog = built.catalog_path.map(|p| p.display().to_string());
+            built.describe(&mut report);
             Ok(report)
         }
     }
@@ -116,6 +134,7 @@ fn publish(args: &PublishArgs) -> Result<Report> {
     let rt = runtime()?;
     let report = match &project {
         Project::Collection(c) => {
+            no_platform_flag_for_collections(p)?;
             let tarball = crate::collection::build(&ws, c)?;
             rt.block_on(crate::collection::publish(
                 &ws,
@@ -131,16 +150,42 @@ fn publish(args: &PublishArgs) -> Result<Report> {
                 e,
                 Some(&registry),
                 p.tag.as_deref(),
+                &platforms(&p.platforms, &ws.config)?,
                 !p.no_introspect,
                 p.keep_build_dir,
             )?;
-            rt.block_on(crate::ee::publish(&ws, &built, &registry, args.dry_run))?
+            rt.block_on(crate::ee::publish(
+                &ws,
+                &built,
+                &registry,
+                args.dry_run,
+                !args.no_index,
+            ))?
         }
     };
     if !p.keep_build_dir && !args.dry_run {
         ws.clean()?;
     }
     Ok(report)
+}
+
+fn index(args: &IndexArgs) -> Result<Report> {
+    let root = root(&args.path)?;
+    let config = Config::load(&root)?;
+    let registry = config.registry(
+        args.registry.registry.as_deref(),
+        env(config::ENV_REGISTRY),
+        args.registry.insecure,
+    )?;
+    let platforms = platforms(&args.platforms, &config)?;
+    runtime()?.block_on(crate::ee::publish_index_from_registry(
+        &config,
+        &root,
+        &registry,
+        args.tag.as_deref(),
+        &platforms,
+        args.dry_run,
+    ))
 }
 
 fn inspect(args: &InspectArgs) -> Result<String> {
@@ -169,5 +214,6 @@ fn doctor(args: &DoctorArgs) -> Result<crate::doctor::DoctorReport> {
             args.registry.insecure,
         )
         .ok();
-    Ok(runtime()?.block_on(crate::doctor::run(&image, registry.as_ref())))
+    let platforms = platforms(&args.platforms, &config)?;
+    Ok(runtime()?.block_on(crate::doctor::run(&image, registry.as_ref(), &platforms)))
 }

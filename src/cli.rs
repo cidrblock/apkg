@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::config::{self, Config, Registry, RuntimeMode};
 use crate::detect::{self, Project};
+use crate::platform::Platform;
 use crate::report::Report;
 use crate::runner::{self, HostFacts, Toolchain};
 use crate::workspace::{self, Workspace};
@@ -37,6 +38,9 @@ pub enum Command {
     Publish(PublishArgs),
     /// Print catalog.json for a local EE image or a collection tarball.
     Inspect(InspectArgs),
+    /// Join EE images published per platform (`publish --no-index`) into one
+    /// multi-platform image index.
+    Index(IndexArgs),
     /// Check podman, rootless setup, toolchain image and registry credentials.
     Doctor(DoctorArgs),
 }
@@ -61,6 +65,10 @@ pub struct ProjectArgs {
     /// Keep intermediate build files in .apkg-out/.
     #[arg(long)]
     pub keep_build_dir: bool,
+    /// EE target platform(s), e.g. linux/amd64,linux/arm64 (repeatable).
+    /// Overrides `[ee] platforms`; non-native platforms need qemu binfmt.
+    #[arg(long = "platform", value_name = "OS/ARCH")]
+    pub platforms: Vec<String>,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -91,6 +99,29 @@ pub struct PublishArgs {
     /// Build, then show what would be pushed without pushing.
     #[arg(long)]
     pub dry_run: bool,
+    /// With platforms: push only the `<tag>-<arch>` images, not the index
+    /// under `<tag>` (join them later with `apkg index`).
+    #[arg(long)]
+    pub no_index: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct IndexArgs {
+    /// Project directory (for apkg.toml and the EE name).
+    #[arg(long, default_value = ".")]
+    pub path: PathBuf,
+    /// Tag of the index; platform images are read from `<tag>-<arch>`.
+    #[arg(long)]
+    pub tag: Option<String>,
+    /// Platforms to join (repeatable or comma-separated); overrides
+    /// `[ee] platforms`.
+    #[arg(long = "platform", value_name = "OS/ARCH")]
+    pub platforms: Vec<String>,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    /// Show what would be read and pushed without contacting the registry.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Args)]
@@ -112,6 +143,9 @@ pub struct DoctorArgs {
     /// Toolchain image to check for.
     #[arg(long)]
     pub toolchain_image: Option<String>,
+    /// EE platforms to check emulation for; overrides `[ee] platforms`.
+    #[arg(long = "platform", value_name = "OS/ARCH")]
+    pub platforms: Vec<String>,
 }
 
 /// Configure logging: warnings by default; `RUST_LOG` overrides `-v`.

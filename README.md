@@ -45,8 +45,12 @@ apkg publish --registry registry.internal/platform   # build and push
 |---|---|
 | `apkg build [--path DIR] [--tag TAG] [--runtime auto\|container\|host] [--no-introspect] [--registry R] [--keep-build-dir]` | Collections: tarball + `catalog.json` in `.apkg-out/`. EEs: local image (tagged `localhost/ee/<name>:<tag>`, or under `--registry`) + `catalog.json`. |
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
+| `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
-| `apkg doctor [--registry R] [--toolchain-image IMG]` | Checks podman, rootless/subuid setup, toolchain image, host tools, registry credentials and reachability. Exits non-zero on a failure. |
+| `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
+
+`build` and `publish` take `--platform os/arch[/variant]` (repeatable or
+comma-separated) for EEs; `publish` also takes `--no-index`.
 
 Global flags: `--json` prints results as JSON on stdout; `-v`/`-vv` raise log
 detail on stderr (`RUST_LOG` also works). Tool output always goes to stderr,
@@ -107,6 +111,7 @@ catalog = "both"                     # both | referrer | annotations | none
 annotation_prefix = "io.ansible.ee"
 max_collections_annotation = 8192    # bytes; longer lists are truncated
 catalog_artifact_type = "application/vnd.ansible.ee.catalog.v1+json"
+platforms = []                       # e.g. ["linux/amd64", "linux/arm64"]; empty = native only
 
 [collection]
 artifact_type = "application/vnd.ansible.collection"
@@ -144,6 +149,57 @@ per `[ee] catalog`:
 The catalog schema (`schema_version` 1.0) lists OS release, Python version
 and packages, `ansible-core` version, installed collections, and system
 packages (rpm, dpkg or apk). See [docs/design.md](docs/design.md).
+
+## Multi-architecture EEs
+
+With platforms (`--platform linux/amd64,linux/arm64` or `[ee] platforms`),
+apkg generates the build context once, then for each platform:
+
+1. `podman build --platform <p>` tagged `<tag>-<arch>` (`1.0-amd64`,
+   `1.0-arm64`, `1.0-arm-v7`);
+2. introspects that image under its own architecture into
+   `.apkg-out/catalog-<arch>.json` (the catalog records `platform`);
+3. on publish, pushes `<tag>-<arch>` and attaches its catalog (summary
+   annotations and/or referrer), exactly like a native EE.
+
+It then pushes an OCI image index under `<tag>`. Clients such as Podman pick
+their architecture from it. The index carries the build annotations,
+`io.ansible.ee.platforms` (`linux/amd64,linux/arm64`) and the catalog
+summary of the first platform; its catalog referrer has one
+`catalog-<arch>.json` layer per platform, each annotated with
+`io.ansible.ee.platform`. The per-platform tags stay in the registry.
+
+Non-native platforms are emulated, which needs QEMU binfmt handlers on Linux
+(`qemu-user-static`, or `docker/setup-qemu-action` in GitHub Actions);
+`apkg doctor --platform ...` checks for them. Podman machine on macOS
+emulates on its own. Emulated builds are slow when pip compiles wheels.
+
+**Native runners instead of emulation.** Build each platform where it is
+native and join them afterwards:
+
+```yaml
+jobs:
+  ee:
+    strategy:
+      matrix:
+        include:
+          - { platform: linux/amd64, runner: ubuntu-latest }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: apkg publish --platform ${{ matrix.platform }} --no-index --tag 1.0 --registry registry.internal/platform
+  index:
+    needs: ee
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: apkg index --platform linux/amd64,linux/arm64 --tag 1.0 --registry registry.internal/platform
+```
+
+`apkg index` reads each `<tag>-<arch>` image, checks its config really is
+that platform, reads its catalog back from the referrer, and pushes the
+index with the same annotations and catalog as a single-host build.
 
 ## Registry credentials
 

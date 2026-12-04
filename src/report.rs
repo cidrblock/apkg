@@ -13,6 +13,9 @@ pub struct Published {
     pub role: String,
     pub reference: String,
     pub digest: String,
+    /// Platform of a per-platform image or catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 impl Published {
@@ -21,12 +24,27 @@ impl Published {
             role: role.into(),
             reference: reference.into(),
             digest: digest.into(),
+            platform: None,
         }
+    }
+
+    pub fn with_platform(mut self, platform: impl Into<String>) -> Self {
+        self.platform = Some(platform.into());
+        self
     }
 
     pub fn from_pushed(role: &str, p: &Pushed) -> Self {
         Self::new(role, p.reference.clone(), p.digest.clone())
     }
+}
+
+/// One platform image of a multi-platform EE build.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ImageReport {
+    pub platform: String,
+    pub local: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<String>,
 }
 
 /// Outcome of a pipeline run.
@@ -41,6 +59,9 @@ pub struct Report {
     pub local: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog: Option<String>,
+    /// Per-platform local images (multi-platform EE builds).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageReport>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
     /// Manifest that would be pushed (dry run only).
@@ -79,17 +100,22 @@ impl fmt::Display for Report {
         if let Some(catalog) = &self.catalog {
             writeln!(f, "  catalog:  {catalog}")?;
         }
+        for i in &self.images {
+            writeln!(f, "  {}:", i.platform)?;
+            writeln!(f, "    local:   {}", i.local)?;
+            if let Some(c) = &i.catalog {
+                writeln!(f, "    catalog: {c}")?;
+            }
+        }
         for c in &self.commands {
             writeln!(f, "  run:      {c}")?;
         }
         for p in &self.published {
-            writeln!(
-                f,
-                "  {:<9} {}@{}",
-                format!("{}:", p.role),
-                p.reference,
-                p.digest
-            )?;
+            let role = match &p.platform {
+                Some(pl) => format!("{} ({pl}):", p.role),
+                None => format!("{}:", p.role),
+            };
+            writeln!(f, "  {role:<9} {}@{}", p.reference, p.digest)?;
         }
         if let Some(m) = &self.manifest {
             let text = serde_json::to_string_pretty(m).map_err(|_| fmt::Error)?;

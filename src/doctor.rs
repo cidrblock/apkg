@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::auth::{self, AuthSource};
 use crate::config::Registry;
 use crate::oci::OciClient;
+use crate::platform::Platform;
 use crate::runner::{self, CommandSpec, PODMAN};
 
 /// Outcome of one check.
@@ -61,8 +62,13 @@ impl fmt::Display for DoctorReport {
     }
 }
 
-/// Run every check. Registry checks are skipped when `registry` is `None`.
-pub async fn run(toolchain_image: &str, registry: Option<&Registry>) -> DoctorReport {
+/// Run every check. Registry checks are skipped when `registry` is `None`,
+/// the emulation check when `platforms` is empty.
+pub async fn run(
+    toolchain_image: &str,
+    registry: Option<&Registry>,
+    platforms: &[Platform],
+) -> DoctorReport {
     let mut checks = Vec::new();
     let host_tools = host_tools_check();
     let host_ok = host_tools.status == Status::Ok;
@@ -74,8 +80,89 @@ pub async fn run(toolchain_image: &str, registry: Option<&Registry>) -> DoctorRe
         checks.push(toolchain_image_check(toolchain_image, host_ok));
     }
     checks.push(host_tools);
+    let binfmt = binfmt_entries();
+    checks.extend(emulation_check(
+        platforms,
+        &Platform::host(),
+        cfg!(target_os = "linux"),
+        &binfmt,
+    ));
     checks.extend(registry_checks(registry).await);
     DoctorReport { checks }
+}
+
+/// QEMU user-mode binary name for a Go architecture.
+fn qemu_name(arch: &str) -> &str {
+    match arch {
+        "amd64" => "x86_64",
+        "arm64" => "aarch64",
+        "386" => "i386",
+        other => other,
+    }
+}
+
+/// Registered binfmt_misc handlers (Linux), e.g. `qemu-aarch64`.
+fn binfmt_entries() -> Vec<String> {
+    std::fs::read_dir("/proc/sys/fs/binfmt_misc")
+        .map(|dir| {
+            dir.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Can the host build each target platform? Non-native platforms need a
+/// QEMU binfmt handler on Linux; podman machine (macOS) brings its own.
+pub fn emulation_check(
+    platforms: &[Platform],
+    host: &Platform,
+    linux: bool,
+    binfmt: &[String],
+) -> Option<Check> {
+    if platforms.is_empty() {
+        return None;
+    }
+    let foreign: Vec<&Platform> = platforms.iter().filter(|p| p.arch != host.arch).collect();
+    if foreign.is_empty() {
+        return Some(Check::new(
+            "platforms",
+            Status::Ok,
+            format!("native {host}"),
+        ));
+    }
+    if !linux {
+        return Some(Check::new(
+            "platforms",
+            Status::Ok,
+            "non-native platforms are emulated by the podman machine",
+        ));
+    }
+    let missing: Vec<String> = foreign
+        .iter()
+        .filter(|p| {
+            let want = format!("qemu-{}", qemu_name(&p.arch));
+            !binfmt.iter().any(|e| e.starts_with(&want))
+        })
+        .map(|p| p.to_string())
+        .collect();
+    if missing.is_empty() {
+        let names: Vec<String> = foreign.iter().map(|p| p.to_string()).collect();
+        return Some(Check::new(
+            "platforms",
+            Status::Ok,
+            format!("emulation available for {}", names.join(", ")),
+        ));
+    }
+    Some(Check::new(
+        "platforms",
+        Status::Warn,
+        format!(
+            "no QEMU binfmt handler for {}: install qemu-user-static, or build on a \
+             native runner with `publish --no-index` and join with `apkg index`",
+            missing.join(", ")
+        ),
+    ))
 }
 
 fn podman_check(host_tools: bool) -> Check {
