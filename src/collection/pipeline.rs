@@ -7,6 +7,7 @@ use crate::config::{self, Config, Registry};
 use crate::detect::CollectionProject;
 use crate::oci::OciClient;
 use crate::report::{Published, Report};
+use crate::ui;
 use crate::workspace::{self, OUT_DIR, Workspace};
 
 /// Build the tarball into `.apkg-out` and write `catalog.json`.
@@ -14,6 +15,10 @@ pub fn build(ws: &Workspace, project: &CollectionProject) -> Result<Tarball> {
     let out = ws.ensure_out_dir()?;
     let stage_dir = out.join(super::stage::STAGE_DIR);
     super::stage(&ws.root, &stage_dir)?;
+    let step = ui::step(format!(
+        "Building collection {}.{} {}",
+        project.galaxy.namespace, project.galaxy.name, project.galaxy.version
+    ));
     let stage_rel = format!("{OUT_DIR}/{}", super::stage::STAGE_DIR);
     let result = ws
         .tool(
@@ -36,6 +41,7 @@ pub fn build(ws: &Workspace, project: &CollectionProject) -> Result<Tarball> {
     }
     let tarball = Tarball::read(&path)?;
     ws.write_catalog(&tarball.catalog(&workspace::now_rfc3339()))?;
+    step.done_with(&project.galaxy.tarball_name());
     Ok(tarball)
 }
 
@@ -69,8 +75,10 @@ pub async fn publish(
         report.manifest = Some(serde_json::from_slice(&bytes)?);
         return Ok(report);
     }
+    let step = ui::step(format!("Pushing {reference}"));
     let client = OciClient::new(registry)?;
     let pushed = client.push_artifact(&repo, Some(&tag), &artifact).await?;
+    step.done_with(crate::ee::short_digest(&pushed.digest));
     report
         .published
         .push(Published::from_pushed("artifact", &pushed));

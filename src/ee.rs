@@ -26,7 +26,7 @@ mod pipeline;
 mod publish;
 pub use index::publish_index_from_registry;
 pub use pipeline::{BuiltEe, BuiltImage, build, introspect, introspect_platform};
-pub use publish::publish;
+pub use publish::{publish, short_digest};
 
 /// Build context directory, relative to the project root.
 pub const CONTEXT_DIR: &str = "context";

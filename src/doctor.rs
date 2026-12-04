@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use console::style;
+
 use serde::Serialize;
 
 use crate::auth::{self, AuthSource};
@@ -52,11 +54,12 @@ impl fmt::Display for DoctorReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for c in &self.checks {
             let mark = match c.status {
-                Status::Ok => "ok  ",
-                Status::Warn => "warn",
-                Status::Fail => "FAIL",
+                Status::Ok => style("✔").for_stdout().green().bold(),
+                Status::Warn => style("!").for_stdout().yellow().bold(),
+                Status::Fail => style("✖").for_stdout().red().bold(),
             };
-            writeln!(f, "[{mark}] {:<10} {}", c.name, c.detail)?;
+            let name = style(format!("{:<10}", c.name)).for_stdout().bold();
+            writeln!(f, "{mark} {name} {}", c.detail)?;
         }
         Ok(())
     }

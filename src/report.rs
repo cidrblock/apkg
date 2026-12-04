@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use console::style;
+
 use serde::Serialize;
 
 use crate::oci::Pushed;
@@ -93,7 +95,17 @@ impl fmt::Display for Report {
         } else {
             "published"
         };
-        writeln!(f, "{} {verb}: {}", self.kind, self.reference)?;
+        let mark = if self.dry_run {
+            style("•").for_stdout().cyan()
+        } else {
+            style("✔").for_stdout().green().bold()
+        };
+        writeln!(
+            f,
+            "{mark} {} {verb}: {}",
+            self.kind,
+            style(&self.reference).for_stdout().bold()
+        )?;
         if let Some(local) = &self.local {
             writeln!(f, "  local:    {local}")?;
         }
@@ -138,7 +150,7 @@ mod tests {
         r.published
             .push(Published::new("artifact", "r/x:1", "sha256:ab"));
         let text = r.to_string();
-        assert!(text.starts_with("collection published: r/x:1"), "{text}");
+        assert!(text.contains("collection published: r/x:1"), "{text}");
         assert!(text.contains("artifact: r/x:1@sha256:ab"), "{text}");
         let v = serde_json::to_value(&r).unwrap();
         assert!(v.get("dry_run").is_none());

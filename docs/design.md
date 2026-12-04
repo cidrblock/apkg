@@ -15,6 +15,7 @@ src/
 ├── detect.rs         EE vs collection detection, YAML validation
 ├── workspace.rs      project root, .apkg-out, shared annotations, tag rules
 ├── runner.rs         CommandSpec, host-vs-container toolchain, HostFacts
+├── ui.rs             step progress (spinner / plain / -v), failure log
 ├── collection.rs     tarball reading, annotations, artifact assembly
 │   ├── stage.rs      copy source without .apkg-out/.git before building
 │   └── pipeline.rs   build + publish
@@ -67,6 +68,7 @@ testable without Podman or a registry.
 | 23 | Index annotations carry the *first* platform's catalog summary plus `io.ansible.ee.platforms`; the index referrer carries every platform's catalog, one layer each | A portal reading only the tag sees an index. Collection and package versions rarely differ by architecture; per-platform truth stays on each platform manifest and in the per-layer catalogs. |
 | 24 | `publish --no-index` + `apkg index` for native-runner CI | Emulated builds compile Python wheels under QEMU and are slow; matrix jobs on native runners avoid that. `apkg index` checks each image's config platform and reads catalogs back from referrers, so the result matches a single-host build. |
 | 25 | Platform names normalized to Go `GOARCH` (`x86_64`→`amd64`, `aarch64`→`arm64`, `arm64/v8`→`arm64`) | Required by the OCI image spec for index entries; makes config-vs-request comparison exact. |
+| 26 | Tool output is captured, not inherited: shown as one line per step, in full with `-v`, and saved to `.apkg-out/apkg.log` on failure | `podman build` of an EE prints thousands of lines; the user needs the step and the error. Child stdout/stderr are read line by line on threads; the latest line feeds the spinner and a 25-line tail is printed on failure. The mode (interactive, plain, verbose) is fixed at startup from `-v` and whether stderr is a terminal, so CI logs never contain spinner frames. `tracing` writes through the same layer so warnings don't tear the spinner. |
 
 ## Dependencies
 
@@ -84,6 +86,8 @@ testable without Podman or a registry.
 | tempfile | introspection script lifecycle; test fixtures |
 | chrono | RFC 3339 timestamps for annotations and catalogs |
 | tracing, tracing-subscriber | `-v` logging to stderr |
+| indicatif | Step spinners; the standard Rust progress crate, handles terminal width and redraws |
+| console | Colors and terminal detection (indicatif's own dependency); honors `NO_COLOR`/`CLICOLOR` |
 
 ## Testing
 

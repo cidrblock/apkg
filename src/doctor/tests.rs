@@ -24,8 +24,8 @@ fn report_rendering_and_failure() {
         .push(Check::new("registry", Status::Fail, "unreachable"));
     assert!(r.failed());
     let text = r.to_string();
-    assert!(text.contains("[ok  ] podman"), "{text}");
-    assert!(text.contains("[FAIL] registry"), "{text}");
+    assert!(text.contains("✔ podman"), "{text}");
+    assert!(text.contains("✖ registry"), "{text}");
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["checks"][1]["status"], "warn");
 }
