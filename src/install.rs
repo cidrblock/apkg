@@ -2,11 +2,14 @@
 //!
 //! * **EEs** are handed to `podman pull`.
 //! * **Collections** are pulled natively, verified against their digest and
-//!   cached (`~/.cache/apkg`), then unpacked into a collections path (`-p`)
-//!   and/or turned into a PEP 427 wheel (`--wheel-dir`) that pip or uv can
-//!   install along with the collection's Python requirements.
+//!   cached (`~/.cache/apkg`). Their collection dependencies are resolved
+//!   against registry tags ([`resolve`]). Each collection is then unpacked
+//!   into a collections path (`-p`), written as a PEP 427 wheel
+//!   (`--wheel-dir`), and/or installed into a virtualenv (`--venv`): all
+//!   wheels in one `uv pip install`, which also installs every
+//!   collection's Python requirements.
 //!
-//! See docs/install.md for the design and the milestones still to come.
+//! See docs/install.md for the design.
 
 use std::path::PathBuf;
 
@@ -23,13 +26,18 @@ mod collection;
 pub mod extract;
 pub mod pyreqs;
 mod report;
+pub mod resolve;
+pub(crate) mod source;
 pub mod target;
+pub mod venv;
 pub mod version;
 pub mod wheel;
 
 pub use report::{InstallReport, Item};
 
 use cache::Cache;
+use resolve::Root;
+use source::RegistrySource;
 use target::Target;
 use version::{VersionSpec, select_tag};
 
@@ -40,16 +48,23 @@ pub struct Options {
     pub collections_path: Option<PathBuf>,
     /// Write synthesized collection wheels here.
     pub wheel_dir: Option<PathBuf>,
+    /// Install collection wheels into this virtualenv.
+    pub venv: Option<PathBuf>,
+    /// Create `venv` if it does not exist (it was named with `--venv`).
+    pub create_venv: bool,
+    /// Install only the named collections, not their collection
+    /// dependencies.
+    pub no_deps: bool,
     /// Reinstall even if the same version is present.
     pub force: bool,
-    /// Resolve and report; download and write nothing.
+    /// Resolve (downloading into the cache) and report; install nothing.
     pub dry_run: bool,
     /// Plain HTTP / no TLS verification for full references.
     pub insecure: bool,
 }
 
 /// Install every target. `registry` is the configured registry, needed for
-/// the `ns.name` and `ee:name` shorthands.
+/// the `ns.name` and `ee:name` shorthands and for dependencies.
 pub async fn install(
     config: &Config,
     registry: Option<&Registry>,
@@ -62,66 +77,55 @@ pub async fn install(
     }
     let mut report = InstallReport {
         dry_run: opts.dry_run,
-        items: Vec::new(),
+        ..InstallReport::default()
     };
+    let mut src = RegistrySource::new(config, cache, registry)?;
+    let mut roots = Vec::new();
     for target in targets {
-        let item = install_one(config, registry, target, opts, cache)
+        let root = classify(config, registry, target, opts, &mut src, &mut report)
             .await
             .with_context(|| format!("installing {}", target.label()))?;
-        report.items.push(item);
+        roots.extend(root);
     }
+    if roots.is_empty() {
+        return Ok(report);
+    }
+    let resolution = resolve::resolve(&src, roots, !opts.no_deps).await?;
+    report.not_followed = resolution.not_followed.clone();
+    install_collections(opts, cache, &resolution.nodes, &mut report)?;
     Ok(report)
 }
 
-fn configured<'a>(registry: Option<&'a Registry>, target: &Target) -> Result<&'a Registry> {
-    registry.with_context(|| {
-        format!(
-            "{} needs a registry: pass --registry, set {}, or set [registry] url in apkg.toml",
-            target.label(),
-            config::ENV_REGISTRY
-        )
-    })
-}
-
-async fn install_one(
+/// Pull an EE right away; return a collection as a resolution root.
+async fn classify(
     config: &Config,
     registry: Option<&Registry>,
     target: &Target,
     opts: &Options,
-    cache: &Cache,
-) -> Result<Item> {
-    let ctx = collection::Ctx {
-        cfg: &config.collection,
-        opts,
-        cache,
-    };
+    src: &mut RegistrySource<'_>,
+    report: &mut InstallReport,
+) -> Result<Option<Root>> {
     match target {
         Target::Ee { name, tag } => {
             let reg = configured(registry, target)?;
             let repo = config::expand(&config.registry.ee_path, &[("name", name)])?;
-            pull_ee(&reg.reference(&repo, tag), reg.insecure, opts)
+            report
+                .items
+                .push(pull_ee(&reg.reference(&repo, tag), reg.insecure, opts)?);
+            Ok(None)
         }
         Target::Collection {
             namespace,
             name,
             spec,
         } => {
-            let reg = configured(registry, target)?;
+            configured(registry, target)?;
             need_collection_mode(opts)?;
-            let repo = crate::collection::repository(config, namespace, name)?;
-            let client = OciClient::new(reg)?;
-            let step = ui::step(format!("Resolving {}", target.label()));
-            let tag = resolve_tag(&client, &repo, spec).await?;
-            let manifest = client.pull_any_manifest(&repo, &tag).await?;
-            step.done_with(&tag);
-            let src = collection::Source {
-                client: &client,
-                repo: &repo,
-                reference: reg.reference(&repo, &tag),
-                manifest,
-                wanted: Some((namespace.as_str(), name.as_str())),
-            };
-            collection::install(&ctx, src).await
+            Ok(Some(Root::Named {
+                namespace: namespace.clone(),
+                name: name.clone(),
+                spec: spec.clone(),
+            }))
         }
         Target::Reference { host, repo, tag } => {
             let same_host = registry.filter(|r| r.host == *host);
@@ -136,35 +140,109 @@ async fn install_one(
             let is_collection = collection::is_collection(&config.collection, &manifest);
             step.done_with(if is_collection { "collection" } else { "image" });
             if !is_collection {
-                return pull_ee(&target.label(), reg.insecure, opts);
+                report
+                    .items
+                    .push(pull_ee(&target.label(), reg.insecure, opts)?);
+                return Ok(None);
             }
             need_collection_mode(opts)?;
-            let src = collection::Source {
-                client: &client,
+            let fetched = collection::fetch(
+                &client,
+                &config.collection,
+                src.cache,
                 repo,
-                reference: target.label(),
-                manifest,
-                wanted: None,
-            };
-            collection::install(&ctx, src).await
+                target.label(),
+                &manifest,
+            )
+            .await?;
+            src.learn_fallback(&reg, repo, &fetched)?;
+            Ok(Some(Root::Pinned(Box::new(fetched))))
         }
     }
 }
 
-/// Collections need a destination until virtualenv installs land.
+/// Unpack / build wheels for every resolved collection, then install the
+/// wheels into the virtualenv in one go.
+fn install_collections(
+    opts: &Options,
+    cache: &Cache,
+    nodes: &[resolve::Node],
+    report: &mut InstallReport,
+) -> Result<()> {
+    let ctx = collection::Ctx { opts, cache };
+    let mut wheels = Vec::new();
+    let mut dists = Vec::new();
+    for node in nodes {
+        let (item, wheel) = collection::install(&ctx, node)
+            .with_context(|| format!("installing {} {}", node.fqcn(), node.version))?;
+        if let Some(w) = wheel {
+            wheels.push(w);
+            let a = &node.fetched.archive.info;
+            dists.push(wheel::distribution_name(&a.namespace, &a.name));
+        }
+        report.items.push(item);
+    }
+    let Some(venv) = &opts.venv else {
+        return Ok(());
+    };
+    let installer = venv::Installer::detect();
+    report.venv = Some(venv.display().to_string());
+    report.installer = Some(installer.name().to_owned());
+    if opts.dry_run {
+        let py = venv::python(venv);
+        let cmd = venv::install_command(&installer, &py, &[], &[]);
+        report.command = Some(format!("{} <{} wheels>", cmd.display(), nodes.len()));
+        return Ok(());
+    }
+    let py = venv::prepare(&installer, venv, opts.create_venv)?;
+    let reinstall = if opts.force { dists } else { Vec::new() };
+    let cmd = venv::install_command(&installer, &py, &wheels, &reinstall);
+    let step = ui::step(format!(
+        "Installing {} into {}",
+        plural(wheels.len(), "collection"),
+        venv.display()
+    ));
+    cmd.run()?;
+    step.done_with(installer.name());
+    Ok(())
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+fn configured<'a>(registry: Option<&'a Registry>, target: &Target) -> Result<&'a Registry> {
+    registry.with_context(|| {
+        format!(
+            "{} needs a registry: pass --registry, set {}, or set [registry] url in apkg.toml",
+            target.label(),
+            config::ENV_REGISTRY
+        )
+    })
+}
+
+/// Collections need somewhere to go.
 fn need_collection_mode(opts: &Options) -> Result<()> {
-    if opts.collections_path.is_none() && opts.wheel_dir.is_none() {
+    if opts.collections_path.is_none() && opts.wheel_dir.is_none() && opts.venv.is_none() {
         bail!(
-            "choose where collections go: -p <dir> unpacks them into <dir>/ansible_collections; \
-             --wheel-dir <dir> writes wheels for pip or uv. Installing into a virtualenv \
-             directly is not available yet"
+            "choose where collections go: --venv <dir> installs them into a virtualenv \
+             (default: $VIRTUAL_ENV, or ./.venv if it exists); -p <dir> unpacks them into \
+             <dir>/ansible_collections; --wheel-dir <dir> writes wheels for pip or uv"
         );
     }
     Ok(())
 }
 
 /// The tag to install for `spec`.
-async fn resolve_tag(client: &OciClient, repo: &str, spec: &VersionSpec) -> Result<String> {
+pub(crate) async fn resolve_tag(
+    client: &OciClient,
+    repo: &str,
+    spec: &VersionSpec,
+) -> Result<String> {
     if let VersionSpec::Exact(v) = spec {
         return Ok(crate::workspace::oci_tag(&v.to_string()));
     }

@@ -6,7 +6,10 @@ use super::archive::Archive;
 mod archive_tests;
 mod extract_tests;
 mod pyreqs_tests;
+mod resolve_tests;
+mod source_tests;
 mod target_tests;
+mod venv_tests;
 mod wheel_tests;
 
 pub(super) enum Entry<'a> {

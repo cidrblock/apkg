@@ -247,9 +247,21 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
         Err(_) if args.registry.registry.is_none() => None,
         Err(e) => return Err(e),
     };
+    let explicit = args.collections_path.is_some() || args.wheel_dir.is_some();
+    let venv = match &args.venv {
+        Some(v) => Some(v.clone()),
+        None if explicit => None,
+        None => install::venv::default_venv(
+            std::env::var("VIRTUAL_ENV").ok().as_deref(),
+            &std::env::current_dir()?,
+        ),
+    };
     let opts = Options {
         collections_path: args.collections_path.clone(),
         wheel_dir: args.wheel_dir.clone(),
+        venv,
+        create_venv: args.venv.is_some(),
+        no_deps: args.no_deps,
         force: args.force,
         dry_run: args.dry_run,
         insecure: args.registry.insecure,

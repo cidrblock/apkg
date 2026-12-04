@@ -1,11 +1,14 @@
-//! Installing one collection artifact.
+//! Pulling one collection artifact, and installing a resolved collection.
 
-use anyhow::{Context, Result, bail};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
 use oci_client::manifest::{OciDescriptor, OciImageManifest};
 
 use super::archive::Archive;
 use super::cache::{self, Cache};
 use super::report::Item;
+use super::resolve::{Fetched, Node};
 use super::{Options, extract, pyreqs, wheel};
 use crate::config::CollectionConfig;
 use crate::oci::{OciClient, RawManifest};
@@ -13,19 +16,8 @@ use crate::ui;
 
 /// Settings shared by every collection in one run.
 pub struct Ctx<'a> {
-    pub cfg: &'a CollectionConfig,
     pub opts: &'a Options,
     pub cache: &'a Cache,
-}
-
-/// Where one collection comes from.
-pub struct Source<'a> {
-    pub client: &'a OciClient,
-    pub repo: &'a str,
-    pub reference: String,
-    pub manifest: RawManifest,
-    /// `(namespace, name)` the user asked for, checked against the archive.
-    pub wanted: Option<(&'a str, &'a str)>,
 }
 
 fn parse(m: &RawManifest) -> Option<OciImageManifest> {
@@ -46,52 +38,65 @@ pub fn is_collection(cfg: &CollectionConfig, m: &RawManifest) -> bool {
     parse(m).is_some_and(|p| layer(cfg, &p).is_some())
 }
 
-pub async fn install(ctx: &Ctx<'_>, src: Source<'_>) -> Result<Item> {
-    let reference = &src.reference;
-    let parsed = parse(&src.manifest).context("not an OCI image manifest")?;
-    let layer = layer(ctx.cfg, &parsed).with_context(|| {
+/// Download (or take from the cache) and verify the collection tarball
+/// behind `manifest`.
+pub async fn fetch(
+    client: &OciClient,
+    cfg: &CollectionConfig,
+    cache: &Cache,
+    repo: &str,
+    reference: String,
+    manifest: &RawManifest,
+) -> Result<Fetched> {
+    let parsed = parse(manifest).context("not an OCI image manifest")?;
+    let layer = layer(cfg, &parsed).with_context(|| {
         format!(
             "{reference} is not a collection artifact (no {} layer)",
-            ctx.cfg.layer_media_type
+            cfg.layer_media_type
         )
     })?;
-    let mut item = Item::collection(reference, &src.manifest.digest);
+    let bytes = fetch_blob(client, repo, &layer.digest, cache, &reference).await?;
+    let archive = Archive::from_bytes(&bytes).with_context(|| format!("reading {reference}"))?;
+    Ok(Fetched {
+        reference,
+        digest: manifest.digest.clone(),
+        layer_digest: layer.digest.clone(),
+        archive,
+    })
+}
+
+/// Install one resolved collection into `-p` and/or build its wheel.
+/// Returns the report item and the wheel's path (when one was built).
+pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
+    let f = &node.fetched;
+    let archive = &f.archive;
     let opts = ctx.opts;
-
-    if opts.dry_run {
-        let annotations = parsed.annotations.clone().unwrap_or_default();
-        item.version = annotations.get("org.opencontainers.image.version").cloned();
-        if let Some((ns, n)) = src.wanted {
-            item.name = format!("{ns}.{n}");
-            if let Some(dir) = &opts.collections_path {
-                item.path = Some(extract::destination(dir, ns, n).display().to_string());
-            }
-        }
-        item.action = "would install".into();
-        return Ok(item);
-    }
-
-    let bytes = fetch(src.client, src.repo, &layer.digest, ctx.cache, reference).await?;
-    let archive = Archive::from_bytes(&bytes)?;
-    if let Some((ns, n)) = src.wanted {
-        if archive.info.namespace != ns || archive.info.name != n {
-            bail!("{reference} contains {}, not {ns}.{n}", archive.fqcn());
-        }
-    }
-    let version = archive.info.version.clone();
+    let mut item = Item::collection(&f.reference, &f.digest);
+    let version = node.version.to_string();
     item.name = archive.fqcn();
     item.version = Some(version.clone());
     item.dependencies = archive.info.dependencies.clone();
+    item.required_by = node.required_by();
     for s in &archive.skipped {
         item.warnings.push(format!(
             "{s}: link to a directory or outside the collection; skipped"
         ));
     }
+    let dest = opts
+        .collections_path
+        .as_ref()
+        .map(|dir| extract::destination(dir, &archive.info.namespace, &archive.info.name));
 
-    if let Some(dir) = &opts.collections_path {
-        let dest = extract::destination(dir, &archive.info.namespace, &archive.info.name);
+    if opts.dry_run {
+        item.action = "would install".into();
+        item.path = dest.map(|d| d.display().to_string());
+        return Ok((item, None));
+    }
+
+    item.action = "installed".into();
+    if let Some(dest) = dest {
         let step = ui::step(format!("Installing {} {version}", item.name));
-        let detail = match extract::install(&archive, &dest, opts.force)? {
+        let detail = match extract::install(archive, &dest, opts.force)? {
             extract::Outcome::Installed => "installed".to_owned(),
             extract::Outcome::Replaced(old) => format!("replaced {old}"),
             extract::Outcome::Unchanged => "already installed".to_owned(),
@@ -101,33 +106,37 @@ pub async fn install(ctx: &Ctx<'_>, src: Source<'_>) -> Result<Item> {
         item.path = Some(dest.display().to_string());
     }
 
-    if let Some(dir) = &opts.wheel_dir {
+    let mut wheel_path = None;
+    if opts.wheel_dir.is_some() || opts.venv.is_some() {
         let step = ui::step(format!("Building wheel for {} {version}", item.name));
-        let python = pyreqs::extract(&archive);
+        let python = pyreqs::extract(archive);
         item.warnings.extend(python.warnings.iter().cloned());
         let source = wheel::Source {
-            reference: reference.clone(),
-            digest: src.manifest.digest.clone(),
+            reference: f.reference.clone(),
+            digest: f.digest.clone(),
         };
-        let built = wheel::build(&archive, &python, &source, &mut item.warnings)?;
-        let cached = ctx.cache.wheel_path(&layer.digest, &built.file_name)?;
+        let built = wheel::build(archive, &python, &source, &mut item.warnings)?;
+        let cached = ctx.cache.wheel_path(&f.layer_digest, &built.file_name)?;
         cache::write_atomic(&cached, &built.bytes)?;
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let out = dir.join(&built.file_name);
-        std::fs::copy(&cached, &out).with_context(|| format!("writing {}", out.display()))?;
         step.done_with(&built.file_name);
-        item.wheel = Some(out.display().to_string());
         item.requires = built.requires;
         item.python_source = python.source;
-        if opts.collections_path.is_none() {
-            item.action = "wheel written".into();
+        if let Some(dir) = &opts.wheel_dir {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            let out = dir.join(&built.file_name);
+            std::fs::copy(&cached, &out).with_context(|| format!("writing {}", out.display()))?;
+            item.wheel = Some(out.display().to_string());
+            if opts.collections_path.is_none() && opts.venv.is_none() {
+                item.action = "wheel written".into();
+            }
         }
+        wheel_path = Some(cached);
     }
-    Ok(item)
+    Ok((item, wheel_path))
 }
 
 /// The blob from the cache, or downloaded, verified and cached.
-async fn fetch(
+async fn fetch_blob(
     client: &OciClient,
     repo: &str,
     digest: &str,

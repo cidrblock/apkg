@@ -13,12 +13,23 @@ import tarfile
 
 
 def parse_galaxy(path):
-    meta = {}
+    """Top-level scalars, plus the `dependencies:` mapping."""
+    meta = {"dependencies": {}}
+    section = None
     with open(path) as handle:
         for line in handle:
-            if ":" in line and not line.startswith((" ", "-", "#")):
+            if not line.strip() or line.startswith("#"):
+                continue
+            if ":" in line and not line.startswith((" ", "-")):
                 key, value = line.split(":", 1)
-                meta[key.strip()] = value.strip().strip("'\"")
+                key, value = key.strip(), value.strip().strip("'\"")
+                section = key
+                if key == "dependencies":
+                    continue
+                meta[key] = value
+            elif section == "dependencies" and ":" in line:
+                key, value = line.split(":", 1)
+                meta["dependencies"][key.strip()] = value.strip().strip("'\"")
     return meta
 
 
@@ -40,7 +51,7 @@ def main(argv):
         "description": meta.get("description"),
         "license": ["MIT"],
         "license_file": None,
-        "dependencies": {},
+        "dependencies": meta["dependencies"],
         "repository": "https://example.invalid/repo",
         "documentation": None,
         "homepage": None,

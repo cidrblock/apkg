@@ -72,6 +72,8 @@ testable without Podman or a registry.
 | 27 | `apkg install` resolves collection versions itself and installs wheels by path; wheel `Requires-Dist` holds Python packages and `ansible-core` only | A collection name as a Python requirement would be looked up on PyPI, where anyone can claim it (dependency confusion). Collection ranges are SemVer, resolved like ansible-galaxy. See docs/install.md. |
 | 28 | Install downloads go through a content-addressed cache, hashed on write and on every read | A cache hit is as trustworthy as a fresh pull; a corrupt entry is refetched, not used. |
 | 29 | Collection archives are read into memory with every path normalized; `..` and absolute paths are refused, in-archive file symlinks become copies | Prevents writes outside the destination; wheels cannot hold symlinks anyway. Collections are small enough to hold in memory. |
+| 30 | Collection dependencies resolved breadth-first, highest match, no backtracking; conflicts are errors fixed from the command line | Matches ansible-galaxy's behaviour and keeps results predictable; collection graphs are shallow. The resolver is generic over a `Fetch` trait so it is unit-tested against an in-memory registry. |
+| 31 | `--venv` installs every wheel in one `uv pip install` by path, falling back to the venv's pip | One resolver run sees all collections' Python requirements together; paths (not names) mean collections can only come from the verified wheels. |
 
 ## Dependencies
 
