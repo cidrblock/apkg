@@ -389,3 +389,102 @@ fn collection_install_end_to_end() {
         assert!(found.status.success(), "{}", common::stderr(&found));
     }
 }
+
+/// A collection with a collection dependency: `--venv` resolves the
+/// dependency from the registry and installs both, plus their Python
+/// requirements, with one uv call. `--no-deps` installs only what was named.
+#[test]
+fn collection_install_with_dependencies() {
+    let reg = registry_or_skip!();
+    let home = tempfile::tempdir().unwrap();
+    let registry = format!("{reg}/{}", unique("deps"));
+    for fixture in ["collection", "collection-app"] {
+        let proj = project(fixture);
+        ok(apkg(home.path())
+            .args(["publish", "--runtime", "host", "--insecure", "--registry"])
+            .arg(&registry)
+            .arg("--path")
+            .arg(proj.path())
+            .output()
+            .unwrap());
+    }
+    let out = tempfile::tempdir().unwrap();
+    let install = |args: &[&str]| -> serde_json::Value {
+        let o = ok(apkg(home.path())
+            .env("APKG_CACHE_DIR", home.path().join("cache"))
+            .env_remove("VIRTUAL_ENV")
+            .args(["--json", "install", "--insecure", "--registry"])
+            .arg(&registry)
+            .args(args)
+            .current_dir(out.path())
+            .output()
+            .unwrap());
+        serde_json::from_str(&stdout(&o)).unwrap()
+    };
+    let names = |r: &serde_json::Value| -> Vec<String> {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                format!(
+                    "{} {}",
+                    i["name"].as_str().unwrap(),
+                    i["version"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+
+    // Unpacked: the dependency comes along.
+    let r = install(&["acme.app", "-p", "cols"]);
+    assert_eq!(names(&r), ["acme.app 1.0.0", "acme.demo 1.0.0"]);
+    assert_eq!(
+        r["items"][1]["required_by"],
+        serde_json::json!(["acme.app 1.0.0"])
+    );
+    let cols = out.path().join("cols/ansible_collections/acme");
+    assert!(cols.join("app/plugins/modules/hello.py").is_file());
+    assert!(cols.join("demo/plugins/modules/ping.py").is_file());
+
+    // --no-deps: only the named collection, the rest listed.
+    let r = install(&["acme.app", "-p", "nodeps", "--no-deps"]);
+    assert_eq!(names(&r), ["acme.app 1.0.0"]);
+    assert_eq!(
+        r["not_followed"],
+        serde_json::json!({"acme.demo": ">=1.0.0"})
+    );
+    assert!(
+        !out.path()
+            .join("nodeps/ansible_collections/acme/demo")
+            .exists()
+    );
+
+    // Dry run into a venv: the plan and the command, nothing created.
+    let r = install(&["acme.app", "--venv", "venv", "--dry-run"]);
+    assert_eq!(names(&r), ["acme.app 1.0.0", "acme.demo 1.0.0"]);
+    assert!(r["command"].as_str().unwrap().contains("pip install"));
+    assert!(!out.path().join("venv").exists());
+
+    // Into a virtualenv, created on the fly. Needs uv, and PyPI for
+    // ansible-core and jmespath.
+    if apkg::runner::which("uv").is_none() || std::env::var_os("APKG_TEST_NO_PYPI").is_some() {
+        return;
+    }
+    let r = install(&["acme.app", "--venv", "venv"]);
+    assert_eq!(r["installer"], "uv");
+    assert_eq!(names(&r), ["acme.app 1.0.0", "acme.demo 1.0.0"]);
+    let py = out.path().join("venv/bin/python");
+    let check = std::process::Command::new(&py)
+        .args([
+            "-c",
+            "import ansible_collections.acme.app, ansible_collections.acme.demo, jmespath, ansible",
+        ])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{}", common::stderr(&check));
+
+    // Again: uv sees the same versions and leaves them alone.
+    let r = install(&["acme.app", "--venv", "venv"]);
+    assert_eq!(names(&r), ["acme.app 1.0.0", "acme.demo 1.0.0"]);
+}

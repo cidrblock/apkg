@@ -69,6 +69,12 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
      overwritten without `--force`.
    - `--wheel-dir DIR`: write a wheel (below), cached under
      `~/.cache/apkg/wheels/<blob-hex>/`.
+   - `--venv DIR`: build the wheels the same way, then install all of them
+     in one `uv pip install --python DIR/bin/python <wheel paths>`
+     (`python -m pip install` when uv is not on `PATH`). The venv is created
+     if it was named with `--venv` and does not exist. With no destination
+     flag, `$VIRTUAL_ENV`, else `./.venv` if it exists. `--force` adds
+     `--reinstall-package` per collection (pip: `--force-reinstall`).
 
 ## Wheel
 
@@ -95,14 +101,27 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 |---|---|---|
 | 1 | Pull and unpack (`-p`), EE pull, version ranges, cache | Done |
 | 2 | Wheel synthesis (`--wheel-dir`) | Done |
-| 3 | Transitive collection resolution from `MANIFEST.json` dependencies; install into a venv (`--venv`, `$VIRTUAL_ENV`, `.venv`): all collection wheels by path in one `uv pip install` (pip fallback) | Next |
+| 3 | Transitive collection resolution from `MANIFEST.json` dependencies (`--no-deps` to skip); install into a venv (`--venv`, `$VIRTUAL_ENV`, `.venv`): all collection wheels by path in one `uv pip install` (pip fallback) | Done |
 | 4 | `-r requirements.yml`; editable local installs (`-e ./path`, a `.pth` pointing at a generated `ansible_collections` tree) | Later |
 
 Not planned unless asked: `--galaxy-fallback` to Galaxy/Automation Hub for
 dependencies missing from the registry (adds a second trust source and its
 API); `--system` installs.
 
-Milestone 3 resolution: breadth-first over `dependencies`, highest version
-satisfying every range seen so far; a conflict is an error naming both
-requirers. No backtracking; collection graphs are shallow and
-ansible-galaxy does not backtrack either.
+## Dependency resolution (`src/install/resolve.rs`)
+
+- Breadth-first over `MANIFEST.json` `dependencies`. Collections named on
+  the command line are resolved first, so a version given there wins.
+- Each collection gets the highest registry tag matching the first range
+  seen; prereleases only when a range names one. It is pulled once.
+- A later range the chosen version does not satisfy is an error naming the
+  chosen version, why it was chosen, and the new requirer. No backtracking:
+  collection graphs are shallow and ansible-galaxy does not backtrack
+  either. The fix is a version on the command line.
+- `*`, `>=1.0.0,<2.0.0` and bare versions (exact) parse as in
+  ansible-galaxy; `!=` is not supported yet.
+- Lookups go to the configured registry. With none, dependencies of a full
+  reference `host/prefix/collections/ns/name:tag` are looked up under the
+  same `host/prefix`.
+- A missing dependency is an error naming who needs it. No Galaxy or PyPI
+  fallback.

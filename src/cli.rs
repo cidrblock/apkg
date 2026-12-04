@@ -148,6 +148,15 @@ pub struct InstallArgs {
     /// Write a PEP 427 wheel per collection into DIR, for pip or uv.
     #[arg(long, value_name = "DIR")]
     pub wheel_dir: Option<PathBuf>,
+    /// Install collections and their Python requirements into this
+    /// virtualenv (created if missing). Without -p, --wheel-dir or --venv:
+    /// $VIRTUAL_ENV, else ./.venv if it exists.
+    #[arg(long, value_name = "DIR")]
+    pub venv: Option<PathBuf>,
+    /// Install only the named collections, not their collection
+    /// dependencies.
+    #[arg(long)]
+    pub no_deps: bool,
     /// Reinstall even if the same version is already present.
     #[arg(long)]
     pub force: bool,

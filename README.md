@@ -80,7 +80,7 @@ script.
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
-| `apkg install TARGET... [-p DIR] [--wheel-dir DIR] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
+| `apkg install TARGET... [--venv DIR] [-p DIR] [--wheel-dir DIR] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
 `build` and `publish` take `--platform os/arch[/variant]` (repeatable or
@@ -118,13 +118,20 @@ Colors follow `NO_COLOR` and `CLICOLOR`/`CLICOLOR_FORCE`.
 `apkg install` pulls what `apkg publish` pushed.
 
 ```sh
+# Into a virtualenv (created if missing): cisco.ios, the collections it
+# depends on, and all their Python requirements, in one uv/pip install
+apkg install cisco.ios --venv .venv --registry quay.io/me
+
+# With no -p, --wheel-dir or --venv: $VIRTUAL_ENV, else ./.venv if it exists
+apkg install cisco.ios
+
 # Unpack into ./collections/ansible_collections/cisco/ios (like ansible-galaxy -p)
-apkg install cisco.ios -p ./collections --registry quay.io/me
+apkg install cisco.ios -p ./collections
 
 # Specific version or a range
 apkg install 'cisco.ios:11.7.1' 'ansible.utils:>=6,<7' -p ./collections
 
-# A wheel per collection, then let uv/pip install it with its Python deps
+# A wheel per collection, for your own uv/pip install
 apkg install cisco.ios --wheel-dir ./wheels
 uv pip install ./wheels/*.whl
 
@@ -150,9 +157,16 @@ apkg install ee:apkg-ee-test:0.1.0
   and lists its Python requirements and `ansible-core` range as
   dependencies. Collection names never become Python dependencies, so pip or
   uv can't fetch a collection from PyPI by mistake.
-- Collection dependencies are listed in the output but not installed yet;
-  that and installing into a virtualenv directly come next. Design:
-  [docs/install.md](docs/install.md).
+- Collection dependencies (`dependencies` in `MANIFEST.json`) are resolved
+  by apkg against the registry's tags and installed too: the highest
+  version that satisfies every collection asking for it. If two collections
+  want versions nothing satisfies, apkg stops and names both; pick one on the
+  command line (`ansible.utils:6.0.0`). `--no-deps` installs only what you
+  named and lists what it skipped. Dependencies come only from the registry,
+  never from Galaxy or PyPI.
+- `--venv` hands every wheel to one `uv pip install` (or the venv's pip
+  when uv is not installed), so the Python requirements of all collections
+  are resolved together. Design: [docs/install.md](docs/install.md).
 
 ## Toolchain runtime
 

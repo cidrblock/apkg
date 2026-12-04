@@ -1,0 +1,11 @@
+namespace: acme
+name: app
+version: 1.0.0
+description: Collection that depends on acme.demo, for apkg install tests
+readme: README.md
+authors:
+  - Test Author
+license:
+  - MIT
+dependencies:
+  acme.demo: ">=1.0.0"

@@ -12,6 +12,18 @@ pub struct InstallReport {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
     pub items: Vec<Item>,
+    /// Virtualenv the collections went into (`--venv`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venv: Option<String>,
+    /// `uv` or `pip`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installer: Option<String>,
+    /// Command that would run (dry run with `--venv`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Collection dependencies skipped with `--no-deps`, `fqcn → range`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_followed: BTreeMap<String, String>,
 }
 
 /// One installed (or planned) collection or EE.
@@ -45,10 +57,13 @@ pub struct Item {
     /// File the Python requirements came from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub python_source: Option<String>,
-    /// Collection dependencies from MANIFEST.json (not installed by this
-    /// version of apkg).
+    /// Collection dependencies from MANIFEST.json.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, String>,
+    /// Collections that depend on this one (`ns.name version`); empty when
+    /// it was only requested on the command line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub required_by: Vec<String>,
     /// Command that would run (dry run of an EE).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
@@ -82,23 +97,40 @@ impl fmt::Display for InstallReport {
         for item in &self.items {
             write!(f, "{item}")?;
         }
-        let deps: BTreeMap<&String, &String> = self
-            .items
-            .iter()
-            .flat_map(|i| i.dependencies.iter())
-            .collect();
-        let missing: Vec<String> = deps
-            .into_iter()
-            .filter(|(fqcn, _)| !self.items.iter().any(|i| &i.name == *fqcn))
-            .map(|(fqcn, req)| format!("{fqcn} {req}"))
-            .collect();
-        if !missing.is_empty() {
-            let mark = style("!").for_stdout().yellow().bold();
+        if let Some(venv) = &self.venv {
+            let installer = self.installer.as_deref().unwrap_or("pip");
+            let verb = if self.dry_run { "would go" } else { "went" };
+            let n = self.items.iter().filter(|i| i.kind == "collection").count();
+            let mark = if self.dry_run {
+                style("•").for_stdout().cyan()
+            } else {
+                style("✔").for_stdout().green().bold()
+            };
+            let what = if n == 1 {
+                "1 collection".to_owned()
+            } else {
+                format!("{n} collections")
+            };
             writeln!(
                 f,
-                "{mark} collection dependencies are not installed automatically yet; \
-                 also install: {}",
-                missing.join(", ")
+                "{mark} {what} {verb} into virtualenv {} ({installer})",
+                style(venv).for_stdout().bold()
+            )?;
+            if let Some(c) = &self.command {
+                writeln!(f, "  {}", style(format!("$ {c}")).for_stdout().dim())?;
+            }
+        }
+        if !self.not_followed.is_empty() {
+            let mark = style("!").for_stdout().yellow().bold();
+            let list: Vec<String> = self
+                .not_followed
+                .iter()
+                .map(|(fqcn, req)| format!("{fqcn} {req}"))
+                .collect();
+            writeln!(
+                f,
+                "{mark} --no-deps: these dependencies were not installed: {}",
+                list.join(", ")
             )?;
         }
         Ok(())
@@ -130,6 +162,13 @@ impl fmt::Display for Item {
         }
         if let Some(p) = &self.path {
             writeln!(f, "  {}", dim(format!("path   {p}")))?;
+        }
+        if !self.required_by.is_empty() {
+            writeln!(
+                f,
+                "  {}",
+                dim(format!("for    {}", self.required_by.join(", ")))
+            )?;
         }
         if let Some(w) = &self.wheel {
             writeln!(f, "  {}", dim(format!("wheel  {w}")))?;
