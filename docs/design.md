@@ -69,6 +69,9 @@ testable without Podman or a registry.
 | 24 | `publish --no-index` + `apkg index` for native-runner CI | Emulated builds compile Python wheels under QEMU and are slow; matrix jobs on native runners avoid that. `apkg index` checks each image's config platform and reads catalogs back from referrers, so the result matches a single-host build. |
 | 25 | Platform names normalized to Go `GOARCH` (`x86_64`→`amd64`, `aarch64`→`arm64`, `arm64/v8`→`arm64`) | Required by the OCI image spec for index entries; makes config-vs-request comparison exact. |
 | 26 | Tool output is captured, not inherited: shown as one line per step, in full with `-v`, and saved to `.apkg-out/apkg.log` on failure | `podman build` of an EE prints thousands of lines; the user needs the step and the error. Child stdout/stderr are read line by line on threads; the latest line feeds the spinner and a 25-line tail is printed on failure. The mode (interactive, plain, verbose) is fixed at startup from `-v` and whether stderr is a terminal, so CI logs never contain spinner frames. `tracing` writes through the same layer so warnings don't tear the spinner. |
+| 27 | `apkg install` resolves collection versions itself and installs wheels by path; wheel `Requires-Dist` holds Python packages and `ansible-core` only | A collection name as a Python requirement would be looked up on PyPI, where anyone can claim it (dependency confusion). Collection ranges are SemVer, resolved like ansible-galaxy. See docs/install.md. |
+| 28 | Install downloads go through a content-addressed cache, hashed on write and on every read | A cache hit is as trustworthy as a fresh pull; a corrupt entry is refetched, not used. |
+| 29 | Collection archives are read into memory with every path normalized; `..` and absolute paths are refused, in-archive file symlinks become copies | Prevents writes outside the destination; wheels cannot hold symlinks anyway. Collections are small enough to hold in memory. |
 
 ## Dependencies
 
@@ -88,6 +91,8 @@ testable without Podman or a registry.
 | tracing, tracing-subscriber | `-v` logging to stderr |
 | indicatif | Step spinners; the standard Rust progress crate, handles terminal width and redraws |
 | console | Colors and terminal detection (indicatif's own dependency); honors `NO_COLOR`/`CLICOLOR` |
+| semver | Collection versions and ranges; the same rules ansible-galaxy applies |
+| zip | Writes wheels (deflate only; no other formats compiled in) |
 
 ## Testing
 

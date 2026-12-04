@@ -10,6 +10,14 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         Command::Publish(args) => print_report(&publish(&args)?, json)?,
         Command::Inspect(args) => println!("{}", inspect(&args)?),
         Command::Index(args) => print_report(&index(&args)?, json)?,
+        Command::Install(args) => {
+            let report = install(&args)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{report}");
+            }
+        }
         Command::Doctor(args) => {
             let report = doctor(&args)?;
             if json {
@@ -217,4 +225,42 @@ fn doctor(args: &DoctorArgs) -> Result<crate::doctor::DoctorReport> {
         .ok();
     let platforms = platforms(&args.platforms, &config)?;
     Ok(runtime()?.block_on(crate::doctor::run(&image, registry.as_ref(), &platforms)))
+}
+
+fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
+    use crate::install::{self, Options, cache::Cache, target::Target};
+    let targets = args
+        .targets
+        .iter()
+        .map(|t| Target::parse(t))
+        .collect::<Result<Vec<_>>>()?;
+    // apkg.toml is optional here: install works from any directory.
+    let config = Config::load(&args.path)?;
+    // A registry is needed only for the `ns.name` / `ee:` shorthands, but a
+    // bad --registry value is still an error.
+    let registry = match config.registry(
+        args.registry.registry.as_deref(),
+        env(config::ENV_REGISTRY),
+        args.registry.insecure,
+    ) {
+        Ok(r) => Some(r),
+        Err(_) if args.registry.registry.is_none() => None,
+        Err(e) => return Err(e),
+    };
+    let opts = Options {
+        collections_path: args.collections_path.clone(),
+        wheel_dir: args.wheel_dir.clone(),
+        force: args.force,
+        dry_run: args.dry_run,
+        insecure: args.registry.insecure,
+    };
+    let cache = Cache::from_env()?;
+    crate::ui::set_log_dir(&cache.root);
+    runtime()?.block_on(install::install(
+        &config,
+        registry.as_ref(),
+        &targets,
+        &opts,
+        &cache,
+    ))
 }

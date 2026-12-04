@@ -12,7 +12,7 @@ use oci_client::manifest::{ImageIndexEntry, OciDescriptor, OciImageIndex, OciIma
 use sha2::{Digest, Sha256};
 
 mod client;
-pub use client::OciClient;
+pub use client::{OciClient, RawManifest};
 
 pub const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 pub const INDEX_MEDIA_TYPE: &str = "application/vnd.oci.image.index.v1+json";

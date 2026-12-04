@@ -1,0 +1,2 @@
+# Python packages the demo collection needs.
+jmespath>=1.0
