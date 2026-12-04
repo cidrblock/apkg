@@ -150,6 +150,46 @@ pub fn annotate_raw_manifest(raw: &[u8], extra: &BTreeMap<String, String>) -> Re
     Ok(serde_json::to_vec(&value)?)
 }
 
+/// Serialized OCI image index over per-platform image manifests, in the
+/// given order. Built as JSON directly because `oci-client` models
+/// architectures as a closed enum.
+pub fn image_index(
+    members: &[(crate::platform::Platform, Pushed)],
+    annotations: &BTreeMap<String, String>,
+) -> Result<Vec<u8>> {
+    let manifests: Vec<serde_json::Value> = members
+        .iter()
+        .map(|(platform, pushed)| {
+            serde_json::json!({
+                "mediaType": pushed.media_type,
+                "digest": pushed.digest,
+                "size": pushed.size,
+                "platform": platform.to_json(),
+            })
+        })
+        .collect();
+    let mut index = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": INDEX_MEDIA_TYPE,
+        "manifests": manifests,
+    });
+    if !annotations.is_empty() {
+        index["annotations"] = serde_json::to_value(annotations)?;
+    }
+    Ok(serde_json::to_vec(&index)?)
+}
+
+/// `os`, `architecture` and `variant` from an image config blob.
+pub fn config_platform(config: &[u8]) -> Result<crate::platform::Platform> {
+    let v: serde_json::Value =
+        serde_json::from_slice(config).context("image config is not JSON")?;
+    let field = |k: &str| v.get(k).and_then(|x| x.as_str());
+    let (Some(os), Some(arch)) = (field("os"), field("architecture")) else {
+        bail!("image config has no os/architecture");
+    };
+    Ok(crate::platform::Platform::new(os, arch, field("variant")))
+}
+
 /// Tag used by the referrers tag-schema fallback for `digest`.
 pub fn referrers_tag(digest: &str) -> String {
     digest.replacen(':', "-", 1)

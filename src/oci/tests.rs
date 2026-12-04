@@ -85,3 +85,33 @@ fn referrers_index_merge() {
     assert_eq!(idx.media_type.as_deref(), Some(INDEX_MEDIA_TYPE));
     assert_eq!(idx.manifests[0].artifact_type.as_deref(), Some("t"));
 }
+
+#[test]
+fn image_index_shape() {
+    let amd: crate::platform::Platform = "linux/amd64".parse().unwrap();
+    let arm: crate::platform::Platform = "linux/arm/v7".parse().unwrap();
+    let a = Pushed::new("r", "ee/x", Some("1-amd64"), MANIFEST_MEDIA_TYPE, b"a");
+    let b = Pushed::new("r", "ee/x", Some("1-arm-v7"), MANIFEST_MEDIA_TYPE, b"b");
+    let ann = BTreeMap::from([("k".to_string(), "v".to_string())]);
+    let bytes = image_index(&[(amd, a.clone()), (arm, b)], &ann).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["mediaType"], INDEX_MEDIA_TYPE);
+    assert_eq!(v["schemaVersion"], 2);
+    assert_eq!(v["manifests"][0]["digest"], a.digest);
+    assert_eq!(v["manifests"][0]["platform"]["architecture"], "amd64");
+    assert_eq!(v["manifests"][1]["platform"]["variant"], "v7");
+    assert_eq!(v["annotations"]["k"], "v");
+    let bare = image_index(&[], &BTreeMap::new()).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bare).unwrap();
+    assert!(v.get("annotations").is_none());
+}
+
+#[test]
+fn config_platform_reads_image_config() {
+    let p = config_platform(br#"{"os":"linux","architecture":"arm64","variant":"v8"}"#).unwrap();
+    assert_eq!(p.to_string(), "linux/arm64");
+    let p = config_platform(br#"{"os":"linux","architecture":"amd64"}"#).unwrap();
+    assert_eq!(p.to_string(), "linux/amd64");
+    assert!(config_platform(br#"{"os":"linux"}"#).is_err());
+    assert!(config_platform(b"nope").is_err());
+}

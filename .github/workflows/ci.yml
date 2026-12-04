@@ -97,3 +97,53 @@ jobs:
           ./target/debug/apkg inspect "$REGISTRY/ee/apkg-test-ee:0.0.1" \
             | tee /tmp/catalog.json | jq -e '.ansible.core_version | startswith("2.18")'
           jq -e '.python.version | startswith("3.11")' /tmp/catalog.json
+
+  multiarch:
+    name: e2e multi-arch EE (emulated arm64) + index
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: docker.io/library/registry:2
+        ports:
+          - 5000:5000
+    env:
+      REGISTRY: localhost:5000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - run: pipx install ansible-builder
+      - name: Doctor sees emulation
+        run: |
+          ./target/debug/apkg --json doctor --platform linux/amd64,linux/arm64 \
+            | jq -e '.checks[] | select(.name == "platforms") | .status == "ok"'
+      - name: Publish for two platforms
+        run: |
+          cp -r tests/fixtures/ee /tmp/ee
+          ./target/debug/apkg -v --json publish --path /tmp/ee --runtime host --tag multi \
+            --platform linux/amd64,linux/arm64 --registry "$REGISTRY" --insecure | tee /tmp/multi.json
+          jq -e '[.published[].role] == ["image", "catalog", "image", "catalog", "index", "catalog"]' /tmp/multi.json
+          curl -fsS -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            "http://$REGISTRY/v2/ee/apkg-test-ee/manifests/multi" | tee /tmp/index.json \
+            | jq -e '[.manifests[].platform.architecture] == ["amd64", "arm64"]'
+          jq -e '.annotations["io.ansible.ee.platforms"] == "linux/amd64,linux/arm64"' /tmp/index.json
+          jq -e '.annotations["io.ansible.ee.collections"] | contains("ansible.utils:")' /tmp/index.json
+      - name: Each platform introspected under its own architecture
+        run: |
+          curl -fsS -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            "http://$REGISTRY/v2/ee/apkg-test-ee/manifests/multi-arm64" \
+            | jq -e '.annotations["io.ansible.ee.collections"] | contains("ansible.utils:")'
+          podman pull --tls-verify=false --platform linux/arm64 "$REGISTRY/ee/apkg-test-ee:multi"
+          podman image inspect "$REGISTRY/ee/apkg-test-ee:multi" | jq -e '.[0].Architecture == "arm64"'
+      - name: Re-join the published platform images with apkg index
+        run: |
+          ./target/debug/apkg --json index --path tests/fixtures/ee --tag multi \
+            --platform linux/arm64,linux/amd64 --registry "$REGISTRY" --insecure | tee /tmp/index-run.json
+          jq -e '[.published[].role] == ["index", "catalog"]' /tmp/index-run.json
+          curl -fsS -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            "http://$REGISTRY/v2/ee/apkg-test-ee/manifests/multi" \
+            | jq -e '[.manifests[].platform.architecture] == ["arm64", "amd64"]'

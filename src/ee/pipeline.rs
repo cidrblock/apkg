@@ -1,4 +1,5 @@
-//! Running the EE pipeline: the side-effecting half of [`crate::ee`].
+//! Building EEs: the side-effecting half of [`crate::ee`] up to the local
+//! image and its catalog. Publishing lives in [`super::publish`].
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -6,33 +7,92 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use super::{
-    CONTEXT_DIR, Target, build_annotations, build_command, catalog_referrer, create_args,
-    introspect_command, push_command,
+    CONTEXT_DIR, Target, build_annotations, build_command, create_args, introspect_command,
 };
 use crate::catalog::{self, EeCatalog};
 use crate::config::Registry;
 use crate::detect::EeProject;
-use crate::oci::{OciClient, Pushed};
-use crate::report::{Published, Report};
+use crate::platform::Platform;
+use crate::report::{ImageReport, Report};
 use crate::runner::HostFacts;
 use crate::workspace::{self, Workspace};
 
-/// A locally built EE image.
+/// One locally built image: the native build, or one platform of a
+/// multi-platform build.
 #[derive(Debug, Clone)]
-pub struct BuiltEe {
-    pub target: Target,
+pub struct BuiltImage {
+    /// `None` for a native build without explicit platforms.
+    pub platform: Option<Platform>,
+    /// Local image reference (also the push destination).
+    pub image: String,
+    /// Tag part of `image`.
+    pub tag: String,
     pub catalog: Option<EeCatalog>,
     pub catalog_path: Option<PathBuf>,
 }
 
-/// Generate the build context, build the image on the host, and (unless
-/// `introspect` is false) catalog its content into `.apkg-out/catalog.json`.
-/// The intermediate context is removed unless `keep_context`.
+/// A locally built EE.
+#[derive(Debug, Clone)]
+pub struct BuiltEe {
+    pub target: Target,
+    pub images: Vec<BuiltImage>,
+}
+
+impl BuiltEe {
+    /// True when built for explicit platforms (published as an index).
+    pub fn multi_platform(&self) -> bool {
+        self.images.iter().any(|i| i.platform.is_some())
+    }
+
+    /// Fill the local-output parts of `report`.
+    pub fn describe(&self, report: &mut Report) {
+        if self.multi_platform() {
+            report.images = self
+                .images
+                .iter()
+                .filter_map(|i| {
+                    i.platform.as_ref().map(|p| ImageReport {
+                        platform: p.to_string(),
+                        local: i.image.clone(),
+                        catalog: i.catalog_path.as_ref().map(|c| c.display().to_string()),
+                    })
+                })
+                .collect();
+        } else if let Some(i) = self.images.first() {
+            report.local = Some(i.image.clone());
+            report.catalog = i.catalog_path.as_ref().map(|p| p.display().to_string());
+        }
+    }
+}
+
+/// What to build: platform, local image reference and tag.
+pub(super) fn plan(
+    target: &Target,
+    platforms: &[Platform],
+) -> Vec<(Option<Platform>, String, String)> {
+    if platforms.is_empty() {
+        return vec![(None, target.image.clone(), target.tag.clone())];
+    }
+    platforms
+        .iter()
+        .map(|p| {
+            let tag = target.platform_tag(p);
+            (Some(p.clone()), target.image_with_tag(&tag), tag)
+        })
+        .collect()
+}
+
+/// Generate the build context once, build the image on the host for each
+/// platform (natively when `platforms` is empty), and unless
+/// `introspect_image` is false catalog each image into `.apkg-out/`
+/// (`catalog.json`, or `catalog-<arch>.json` per platform). The intermediate
+/// context is removed unless `keep_context`.
 pub fn build(
     ws: &Workspace,
     project: &EeProject,
     registry: Option<&Registry>,
     tag: Option<&str>,
+    platforms: &[Platform],
     introspect_image: bool,
     keep_context: bool,
 ) -> Result<BuiltEe> {
@@ -49,29 +109,62 @@ pub fn build(
         &target,
         &ws.base_annotations(&workspace::now_rfc3339()),
     );
-    let built = build_command(&ws.root, &target, &annotations).run();
+    let mut images = Vec::new();
+    let mut built = Ok(());
+    for (platform, image, tag) in plan(&target, platforms) {
+        let run = build_command(&ws.root, &image, platform.as_ref(), &annotations).run();
+        if let Err(e) = run {
+            built = Err(match &platform {
+                Some(p) => e.context(format!(
+                    "building for {p}; a non-native platform needs qemu-user-static \
+                     (binfmt_misc) on the host, see `apkg doctor`"
+                )),
+                None => e,
+            });
+            break;
+        }
+        images.push(BuiltImage {
+            platform,
+            image,
+            tag,
+            catalog: None,
+            catalog_path: None,
+        });
+    }
     if !keep_context {
         workspace::remove_dir_if_exists(&context)?;
     }
     built?;
 
-    let (catalog, catalog_path) = if introspect_image {
-        let catalog = introspect(&target.image, false)?;
-        let path = ws.write_catalog(&catalog)?;
-        (Some(catalog), Some(path))
-    } else {
-        (None, None)
-    };
-    Ok(BuiltEe {
-        target,
-        catalog,
-        catalog_path,
-    })
+    if introspect_image {
+        for img in &mut images {
+            let mut catalog = introspect_platform(&img.image, false, img.platform.as_ref())?;
+            let path = match &img.platform {
+                None => ws.write_catalog(&catalog)?,
+                Some(p) => {
+                    catalog.platform = Some(p.to_string());
+                    ws.write_catalog_as(&workspace::platform_catalog_file(&p.suffix()), &catalog)?
+                }
+            };
+            img.catalog = Some(catalog);
+            img.catalog_path = Some(path);
+        }
+    }
+    Ok(BuiltEe { target, images })
 }
 
 /// Run the embedded introspection script inside `image` and parse its
 /// catalog. With `pull`, a missing image is pulled first.
 pub fn introspect(image: &str, pull: bool) -> Result<EeCatalog> {
+    introspect_platform(image, pull, None)
+}
+
+/// [`introspect`] for one platform variant of `image`.
+pub fn introspect_platform(
+    image: &str,
+    pull: bool,
+    platform: Option<&Platform>,
+) -> Result<EeCatalog> {
     let mut script = tempfile::Builder::new()
         .prefix("apkg-introspect-")
         .suffix(".py")
@@ -80,8 +173,12 @@ pub fn introspect(image: &str, pull: bool) -> Result<EeCatalog> {
     script.write_all(catalog::INTROSPECT_PY.as_bytes())?;
     script.flush()?;
     make_world_readable(script.path())?;
-    let stdout = introspect_command(image, script.path(), HostFacts::detect(), pull).output()?;
-    catalog::parse_introspection(&stdout).with_context(|| format!("introspecting {image}"))
+    let stdout =
+        introspect_command(image, script.path(), HostFacts::detect(), pull, platform).output()?;
+    catalog::parse_introspection(&stdout).with_context(|| match platform {
+        Some(p) => format!("introspecting {image} ({p})"),
+        None => format!("introspecting {image}"),
+    })
 }
 
 /// The EE's user is rarely the invoking user, so the mounted script must be
@@ -96,84 +193,4 @@ fn make_world_readable(path: &std::path::Path) -> Result<()> {
 #[cfg(not(unix))]
 fn make_world_readable(_: &std::path::Path) -> Result<()> {
     Ok(())
-}
-
-/// Push the image, then attach the catalog as summary annotations and/or a
-/// referrer per `[ee] catalog`. With `dry_run`, only describe the steps.
-pub async fn publish(
-    ws: &Workspace,
-    built: &BuiltEe,
-    registry: &Registry,
-    dry_run: bool,
-) -> Result<Report> {
-    let target = &built.target;
-    let mode = ws.config.ee.catalog;
-    let mut report = Report::new("ee", target.image.clone());
-    report.local = Some(target.image.clone());
-    report.catalog = built.catalog_path.as_ref().map(|p| p.display().to_string());
-    let push = push_command(&target.image, registry.insecure);
-    if dry_run {
-        report.dry_run = true;
-        report.commands.push(push.display());
-        if built.catalog.is_some() {
-            if mode.annotations() {
-                report
-                    .commands
-                    .push(format!("annotate {} with catalog summary", target.image));
-            }
-            if mode.referrer() {
-                report
-                    .commands
-                    .push(format!("push catalog referrer for {}", target.image));
-            }
-        }
-        return Ok(report);
-    }
-
-    push.run()?;
-    let client = OciClient::new(registry)?;
-    let mut image = pushed_image(&client, target).await?;
-
-    if let Some(catalog) = &built.catalog {
-        if mode.annotations() {
-            let summary = catalog::summary_annotations(
-                catalog,
-                &ws.config.ee.annotation_prefix,
-                ws.config.ee.max_collections_annotation,
-            );
-            image = client.annotate(&target.repo, &target.tag, &summary).await?;
-        }
-        report
-            .published
-            .push(Published::from_pushed("image", &image));
-        if mode.referrer() {
-            let artifact = catalog_referrer(
-                catalog,
-                &ws.config.ee,
-                image.descriptor(),
-                &workspace::now_rfc3339(),
-            )?;
-            let pushed = client.push_artifact(&target.repo, None, &artifact).await?;
-            report
-                .published
-                .push(Published::from_pushed("catalog", &pushed));
-        }
-    } else {
-        report
-            .published
-            .push(Published::from_pushed("image", &image));
-    }
-    Ok(report)
-}
-
-/// The manifest the registry now holds for the pushed tag.
-async fn pushed_image(client: &OciClient, target: &Target) -> Result<Pushed> {
-    let bytes = client.pull_manifest_raw(&target.repo, &target.tag).await?;
-    Ok(Pushed::new(
-        &client.registry.host,
-        &client.registry.repository(&target.repo),
-        Some(&target.tag),
-        crate::oci::MANIFEST_MEDIA_TYPE,
-        &bytes,
-    ))
 }

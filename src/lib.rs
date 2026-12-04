@@ -13,6 +13,7 @@ pub mod detect;
 pub mod doctor;
 pub mod ee;
 pub mod oci;
+pub mod platform;
 pub mod report;
 pub mod runner;
 pub mod workspace;

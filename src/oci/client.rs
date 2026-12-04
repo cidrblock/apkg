@@ -134,6 +134,79 @@ impl OciClient {
         Ok(pushed)
     }
 
+    /// Push serialized manifest `bytes` of `media_type` under `tag`.
+    pub async fn push_manifest(
+        &self,
+        repo: &str,
+        tag: &str,
+        bytes: Vec<u8>,
+        media_type: &str,
+    ) -> Result<Pushed> {
+        let r = self.reference(repo, Some(tag), None);
+        self.authenticate(&r, RegistryOperation::Push).await?;
+        let pushed = Pushed::new(
+            &self.registry.host,
+            &self.registry.repository(repo),
+            Some(tag),
+            media_type,
+            &bytes,
+        );
+        self.push_raw(&r, bytes, media_type).await?;
+        Ok(pushed)
+    }
+
+    /// Bytes of the blob `digest` in `repo`.
+    pub async fn pull_blob(&self, repo: &str, digest: &str) -> Result<Vec<u8>> {
+        let r = self.reference(repo, None, Some(digest));
+        self.authenticate(&r, RegistryOperation::Pull).await?;
+        let mut out = Vec::new();
+        self.client
+            .pull_blob(&r, digest, &mut out)
+            .await
+            .with_context(|| format!("pulling blob {digest}"))?;
+        Ok(out)
+    }
+
+    /// Raw image manifest bytes for `repo@digest`.
+    pub async fn pull_manifest_by_digest(&self, repo: &str, digest: &str) -> Result<Vec<u8>> {
+        let r = self.reference(repo, None, Some(digest));
+        let (bytes, _) = self
+            .client
+            .pull_manifest_raw(&r, &self.auth, &[MANIFEST_MEDIA_TYPE])
+            .await
+            .with_context(|| format!("pulling manifest {r}"))?;
+        Ok(bytes.to_vec())
+    }
+
+    /// Referrers of `digest` with `artifact_type`, via the referrers API or,
+    /// when that lists nothing, the tag-schema fallback index.
+    pub async fn discover(
+        &self,
+        repo: &str,
+        digest: &str,
+        artifact_type: &str,
+    ) -> Result<Vec<oci_client::manifest::ImageIndexEntry>> {
+        let matches = |i: OciImageIndex| -> Vec<oci_client::manifest::ImageIndexEntry> {
+            i.manifests
+                .into_iter()
+                .filter(|m| m.artifact_type.as_deref() == Some(artifact_type))
+                .collect()
+        };
+        if let Ok(index) = self.referrers(repo, digest, Some(artifact_type)).await {
+            let found = matches(index);
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        match self.pull_index(repo, &referrers_tag(digest)).await {
+            Ok(index) => Ok(matches(index)),
+            Err(e) => {
+                tracing::debug!("no referrers for {digest}: {e:#}");
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Raw manifest bytes for `repo:tag`.
     pub async fn pull_manifest_raw(&self, repo: &str, tag: &str) -> Result<Vec<u8>> {
         let r = self.reference(repo, Some(tag), None);

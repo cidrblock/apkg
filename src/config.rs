@@ -121,6 +121,9 @@ pub struct EeConfig {
     pub max_collections_annotation: usize,
     /// Artifact type (and layer media type) of the catalog referrer.
     pub catalog_artifact_type: String,
+    /// Target platforms (`os/arch[/variant]`). Empty builds for the host
+    /// only; one or more builds each and publishes an image index.
+    pub platforms: Vec<String>,
 }
 
 impl Default for EeConfig {
@@ -134,6 +137,7 @@ impl Default for EeConfig {
             annotation_prefix: "io.ansible.ee".into(),
             max_collections_annotation: 8192,
             catalog_artifact_type: "application/vnd.ansible.ee.catalog.v1+json".into(),
+            platforms: Vec::new(),
         }
     }
 }

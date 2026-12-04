@@ -2,6 +2,10 @@
 //! `podman build`, ephemeral introspection, `podman push`, and catalog
 //! attachment (summary annotations and/or an OCI referrer).
 //!
+//! With target platforms, each platform is built (`podman build
+//! --platform`), introspected and pushed under `<tag>-<arch>`, and an OCI
+//! image index over them is pushed under `<tag>`.
+//!
 //! Command construction is kept pure here so it is unit-tested without
 //! Podman; [`pipeline`] runs the commands.
 
@@ -13,11 +17,16 @@ use anyhow::Result;
 use crate::catalog::EeCatalog;
 use crate::config::{self, Config, EeConfig, Registry};
 use crate::oci::{Artifact, Blob};
+use crate::platform::Platform;
 use crate::runner::{CommandSpec, HostFacts, PODMAN};
 use crate::workspace::{self, OUT_DIR};
 
+mod index;
 mod pipeline;
-pub use pipeline::{BuiltEe, build, introspect, publish};
+mod publish;
+pub use index::publish_index_from_registry;
+pub use pipeline::{BuiltEe, BuiltImage, build, introspect, introspect_platform};
+pub use publish::publish;
 
 /// Build context directory, relative to the project root.
 pub const CONTEXT_DIR: &str = "context";
@@ -63,6 +72,22 @@ impl Target {
             image,
         })
     }
+
+    /// Tag of one platform's image: `<tag>-<suffix>`, e.g. `1.0-arm64`.
+    pub fn platform_tag(&self, platform: &Platform) -> String {
+        workspace::oci_tag(&format!("{}-{}", self.tag, platform.suffix()))
+    }
+
+    /// The image reference with `tag` in place of the target's tag.
+    pub fn image_with_tag(&self, tag: &str) -> String {
+        // The tag never contains ':', so the last ':' separates it even when
+        // the registry host has a port.
+        let base = self
+            .image
+            .rsplit_once(':')
+            .map_or(self.image.as_str(), |(b, _)| b);
+        format!("{base}:{tag}")
+    }
 }
 
 /// `ansible-builder create` arguments (paths relative to the project root).
@@ -100,17 +125,23 @@ pub fn build_annotations(
     out
 }
 
-/// `podman build` on the host for the generated context.
+/// `podman build` on the host for the generated context, tagged `image`.
+/// With a platform the build targets it (emulated if it is not native).
 pub fn build_command(
     root: &Path,
-    target: &Target,
+    image: &str,
+    platform: Option<&Platform>,
     annotations: &BTreeMap<String, String>,
 ) -> CommandSpec {
     let context = format!("{OUT_DIR}/{CONTEXT_DIR}");
-    let mut spec = CommandSpec::new(PODMAN)
-        .args(["build", "--format", "oci", "-f"])
+    let mut spec = CommandSpec::new(PODMAN).args(["build", "--format", "oci"]);
+    if let Some(p) = platform {
+        spec = spec.arg("--platform").arg(p.to_string());
+    }
+    let mut spec = spec
+        .arg("-f")
         .arg(format!("{context}/Containerfile"))
-        .args(["-t", &target.image]);
+        .args(["-t", image]);
     for (k, v) in annotations {
         spec = spec.arg("--annotation").arg(format!("{k}={v}"));
         spec = spec.arg("--label").arg(format!("{k}={v}"));
@@ -120,22 +151,24 @@ pub fn build_command(
 
 /// Ephemeral, network-less `podman run` of the introspection script. With
 /// `pull` a missing image is pulled; otherwise it must exist locally.
-pub fn introspect_command(image: &str, script: &Path, facts: HostFacts, pull: bool) -> CommandSpec {
+/// With a platform, that variant of the image is run (emulated if needed).
+pub fn introspect_command(
+    image: &str,
+    script: &Path,
+    facts: HostFacts,
+    pull: bool,
+    platform: Option<&Platform>,
+) -> CommandSpec {
     let policy = if pull {
         "--pull=missing"
     } else {
         "--pull=never"
     };
-    CommandSpec::new(PODMAN)
-        .args([
-            "run",
-            "--rm",
-            policy,
-            "--network=none",
-            "--entrypoint",
-            "python3",
-            "-v",
-        ])
+    let mut spec = CommandSpec::new(PODMAN).args(["run", "--rm", policy]);
+    if let Some(p) = platform {
+        spec = spec.arg("--platform").arg(p.to_string());
+    }
+    spec.args(["--network=none", "--entrypoint", "python3", "-v"])
         .arg(format!(
             "{}:{SCRIPT_MOUNT}{}",
             script.display(),
@@ -171,6 +204,70 @@ pub fn catalog_referrer(
         artifact_type: Some(ee.catalog_artifact_type.clone()),
         config: Blob::empty(),
         layers: vec![layer],
+        annotations: BTreeMap::from([(
+            "org.opencontainers.image.created".to_string(),
+            created.to_owned(),
+        )]),
+        subject: Some(subject),
+    })
+}
+
+/// Annotations on the image index: the build annotations, the platform
+/// list and, if given, the catalog summary of the first platform (the
+/// collection and package lists rarely differ between architectures; each
+/// platform manifest carries its own summary).
+pub fn index_annotations(
+    ee: &EeConfig,
+    target: &Target,
+    base: &BTreeMap<String, String>,
+    platforms: &[Platform],
+    summary: Option<&EeCatalog>,
+) -> BTreeMap<String, String> {
+    let mut out = build_annotations(ee, target, base);
+    if let Some(catalog) = summary {
+        out.extend(crate::catalog::summary_annotations(
+            catalog,
+            &ee.annotation_prefix,
+            ee.max_collections_annotation,
+        ));
+    }
+    let list: Vec<String> = platforms.iter().map(ToString::to_string).collect();
+    out.insert(
+        format!("{}.platforms", ee.annotation_prefix),
+        list.join(","),
+    );
+    out
+}
+
+/// The catalog referrer for an image index: one `catalog-<suffix>.json`
+/// layer per platform, each annotated with its platform.
+pub fn index_catalog_referrer(
+    catalogs: &[(Platform, EeCatalog)],
+    ee: &EeConfig,
+    subject: oci_client::manifest::OciDescriptor,
+    created: &str,
+) -> Result<Artifact> {
+    let mut layers = Vec::new();
+    for (platform, catalog) in catalogs {
+        let mut json = serde_json::to_vec_pretty(catalog)?;
+        json.push(b'\n');
+        layers.push(
+            Blob::new(json, &ee.catalog_artifact_type).with_annotations(BTreeMap::from([
+                (
+                    "org.opencontainers.image.title".to_string(),
+                    workspace::platform_catalog_file(&platform.suffix()),
+                ),
+                (
+                    format!("{}.platform", ee.annotation_prefix),
+                    platform.to_string(),
+                ),
+            ])),
+        );
+    }
+    Ok(Artifact {
+        artifact_type: Some(ee.catalog_artifact_type.clone()),
+        config: Blob::empty(),
+        layers,
         annotations: BTreeMap::from([(
             "org.opencontainers.image.created".to_string(),
             created.to_owned(),

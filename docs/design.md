@@ -19,7 +19,10 @@ src/
 │   ├── stage.rs      copy source without .apkg-out/.git before building
 │   └── pipeline.rs   build + publish
 ├── ee.rs             pure command/artifact construction for EEs
-│   └── pipeline.rs   create → podman build → introspect → push → attach
+│   ├── pipeline.rs   create → podman build (per platform) → introspect
+│   ├── publish.rs    push → annotate → referrer, then the image index
+│   └── index.rs      `apkg index`: join per-platform images from the registry
+├── platform.rs       os/arch[/variant] parsing, normalization, tag suffixes
 ├── catalog.rs        catalog.json schema, sentinel parsing, summary annotations
 ├── auth.rs           Podman/Docker auth files and credential helpers
 ├── oci.rs            manifests, digests, referrer fallback index (pure)
@@ -55,8 +58,15 @@ testable without Podman or a registry.
 | 15 | `publish` removes `.apkg-out` on success unless `--keep-build-dir`; `build` keeps outputs but removes intermediates (context, stage) unless `--keep-build-dir` | Design doc milestone 4. |
 | 16 | Collection README pushed as a second layer (`text/markdown`) by default | Lets the portal render docs without unpacking the tarball; `include_readme = false` disables. |
 | 17 | No crates.io publish in v1; GitHub release binaries | Bradley's decision 2026-12-04. |
-| 18 | Native host architecture only | Design doc non-goal for v1. The toolchain image itself is multi-arch so arm64 hosts can use it. |
+| 18 | ~~Native host architecture only~~ Superseded by 20–25 (v0.2) | Design doc non-goal for v1. The toolchain image itself is multi-arch so arm64 hosts can use it. |
 | 19 | Introspection re-executes itself under the interpreter named in the `ansible-galaxy`/`ansible` shebang when `python3` cannot import ansible | The design runs `--entrypoint python3`, but on RHEL 9 bases that is the OS Python 3.9 while ansible-core is installed for 3.11; without this the catalog misses ansible-core and its Python packages. |
+
+| 20 | Multi-platform = one `podman build --platform` per platform, not `podman build --platform a,b --manifest` | Each platform image must be introspected and annotated on its own before the index exists; separate builds keep that explicit and let a failure name its platform. The build context is generated once. |
+| 21 | Platform images pushed under `<tag>-<arch>` and kept | Every image needs a tag to push with `podman push`, the referrer fallback and `apkg index` find them by tag, and users can pull one architecture directly. The OS is in the suffix only when it is not Linux. |
+| 22 | apkg writes the image index itself (JSON, not `oci-client` types) | Same rule as decision 3: the reported digest is what was stored. `oci-client` models architectures as a closed enum. |
+| 23 | Index annotations carry the *first* platform's catalog summary plus `io.ansible.ee.platforms`; the index referrer carries every platform's catalog, one layer each | A portal reading only the tag sees an index. Collection and package versions rarely differ by architecture; per-platform truth stays on each platform manifest and in the per-layer catalogs. |
+| 24 | `publish --no-index` + `apkg index` for native-runner CI | Emulated builds compile Python wheels under QEMU and are slow; matrix jobs on native runners avoid that. `apkg index` checks each image's config platform and reads catalogs back from referrers, so the result matches a single-host build. |
+| 25 | Platform names normalized to Go `GOARCH` (`x86_64`→`amd64`, `aarch64`→`arm64`, `arm64/v8`→`arm64`) | Required by the OCI image spec for index entries; makes config-vs-request comparison exact. |
 
 ## Dependencies
 
@@ -85,6 +95,11 @@ testable without Podman or a registry.
 - `tests/registry.rs` (needs `APKG_TEST_REGISTRY`): collection publish and
   the EE attach path (annotate + referrer + discovery) against a real
   registry.
+- `tests/registry.rs` also joins stand-in platform images with `apkg index`,
+  including the config-platform mismatch and missing-image errors.
+- CI `multiarch` job: QEMU via `docker/setup-qemu-action`, publishes the EE
+  fixture for `linux/amd64,linux/arm64`, checks the index, the per-platform
+  annotations and an arm64 pull, then re-joins the images with `apkg index`.
 - CI `toolchain` job: builds `Containerfile.toolchain`, then publishes the
   collection and EE fixtures through the container runtime with real
   `ansible-galaxy`, `ansible-builder` and `podman`.

@@ -148,3 +148,83 @@ fn host_runtime_without_tools_fails() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("ansible-builder"), "{}", stderr(&out));
 }
+
+#[test]
+fn index_dry_run_lists_platform_images() {
+    let home = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    std::fs::write(
+        proj.path().join("apkg.toml"),
+        "[ee]\nname = \"net\"\nplatforms = [\"linux/amd64\", \"linux/arm64\"]\n",
+    )
+    .unwrap();
+    let out = common::ok(
+        common::apkg(home.path())
+            .args([
+                "index",
+                "--dry-run",
+                "--tag",
+                "2.0",
+                "--registry",
+                "r.io/team",
+                "--path",
+            ])
+            .arg(proj.path())
+            .output()
+            .unwrap(),
+    );
+    let text = common::stdout(&out);
+    assert!(
+        text.contains("would publish: r.io/team/ee/net:2.0"),
+        "{text}"
+    );
+    assert!(text.contains("read r.io/team/ee/net:2.0-amd64"), "{text}");
+    assert!(text.contains("read r.io/team/ee/net:2.0-arm64"), "{text}");
+    assert!(
+        text.contains("push image index r.io/team/ee/net:2.0 for linux/amd64, linux/arm64"),
+        "{text}"
+    );
+}
+
+#[test]
+fn platform_flag_is_rejected_for_collections() {
+    let home = tempfile::tempdir().unwrap();
+    let proj = common::project("collection");
+    let out = common::apkg(home.path())
+        .args([
+            "build",
+            "--runtime",
+            "host",
+            "--platform",
+            "linux/arm64",
+            "--path",
+        ])
+        .arg(proj.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("only to execution environments"), "{err}");
+}
+
+#[test]
+fn bad_platform_is_reported() {
+    let home = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let out = common::apkg(home.path())
+        .args([
+            "index",
+            "--dry-run",
+            "--registry",
+            "r.io",
+            "--platform",
+            "arm64",
+            "--path",
+        ])
+        .arg(proj.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("expected os/arch"), "{err}");
+}
