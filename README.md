@@ -18,7 +18,9 @@ static Rust binary.
   resolves a collection's collection dependencies across your registry and
   the Galaxy and Automation Hub servers in `ansible.cfg`, checks every
   download, and installs the collections, their Python packages and
-  ansible-core into a virtualenv in one step.
+  ansible-core into a virtualenv in one step. Collections install as
+  standard Python wheels with uv or pip, so venvs, editable installs and
+  extras work the way Python developers expect.
 - **Develop in the same tool.** One command gives a collection checkout a
   ready virtualenv: editable install, test requirements, the ansible-core
   you choose. apkg also runs ansible-dev-environment's (ade) command line,

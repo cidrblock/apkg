@@ -15,6 +15,30 @@ for two build steps. The long-term plan is for apkg to do that work itself.
 Because users only ever run `apkg`, each change happens inside apkg and
 nothing changes for them: same commands, same input files, same output.
 
+## Built on Python ecosystem tooling
+
+Part of the transition is moving Ansible content onto the standard Python
+toolchain instead of Ansible-only installers:
+
+- **Collections install as Python wheels.** `apkg install` turns each
+  verified collection into a wheel whose requirements are its Python
+  packages and ansible-core, then installs everything with one uv (or pip)
+  run. A virtualenv is the environment: collections, Python packages and
+  ansible-core together, resolved at once, removable with the venv.
+- **Standard tools see the result.** `uv pip list`, `pip show`, `pip
+  uninstall` and IDEs that read a venv work on collections like any other
+  package. Editable installs, extras (`.[test]`) and `--python` versions
+  behave the way Python developers expect.
+- **apkg itself installs like a Python tool:** `uv tool install
+  ansible-apkg`, `pipx` or `pip`.
+- **Collections still come only from Ansible sources.** apkg installs
+  wheels by path from the collections it resolved and verified, never by
+  name from PyPI, so a public package cannot stand in for a collection.
+
+Next steps in this direction follow the phases below: native collection
+builds (phase 2) and EE builds that reuse the same resolver and uv
+install (phase 3).
+
 ## The rule: commands and inputs stay stable
 
 - **Commands.** `apkg build`, `apkg publish`, `apkg install` and their
@@ -94,11 +118,12 @@ podman (or buildah).
 - **Result.** EEs no longer need ansible-builder or the toolchain
   container to build; podman or buildah stays.
 
-### 4. No required Python tooling
+### 4. Only standard tooling
 
-With phases 2 and 3 done, apkg's build, publish and install paths need no
-Python tooling installed beyond what the target environment itself needs
-(uv for virtualenvs). The `apkg-toolchain` image becomes optional.
+With phases 2 and 3 done, building, publishing and installing need only
+apkg, the standard Python toolchain (uv or pip, for virtualenvs) and
+podman or buildah for images. ansible-galaxy and ansible-builder are no
+longer required, and the `apkg-toolchain` image becomes optional.
 
 ## What does not change
 

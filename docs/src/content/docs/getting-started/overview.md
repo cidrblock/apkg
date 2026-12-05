@@ -13,7 +13,8 @@ registry):
   metadata the Automation Portal needs to discover it.
 - **Installing.** Install collections with every dependency they have,
   collection and Python, from any of those places, into a virtualenv or a
-  collections directory.
+  collections directory. In a virtualenv, collections are standard Python
+  wheels installed with uv or pip alongside their Python packages.
 - **Developing.** Set up a collection development environment the way
   ansible-dev-environment (ade) does, and run ade's command line.
 
