@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod cli;
 pub mod collection;
 pub mod config;
+pub mod content;
 pub mod detect;
 pub mod doctor;
 pub mod ee;

@@ -65,6 +65,7 @@ impl CatalogMode {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub project: ProjectConfig,
     pub registry: RegistryConfig,
     pub toolchain: ToolchainConfig,
     pub ee: EeConfig,
@@ -76,6 +77,16 @@ pub struct Config {
     /// servers.
     #[serde(rename = "source")]
     pub sources: Vec<SourceConfig>,
+}
+
+/// `[project]`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectConfig {
+    /// Content type id (`ee`, `collection`); needed only when the directory
+    /// holds manifests for more than one type. Default: detected.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
 }
 
 /// One `[[source]]` entry.
