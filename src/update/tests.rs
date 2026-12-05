@@ -195,3 +195,84 @@ fn picks_newest_stable() {
     assert!(newest(vec![release("v1.0.0-rc.1", &[])]).is_none());
     assert!(newest(Vec::new()).is_none());
 }
+
+mod prompt_tests {
+    use semver::Version;
+
+    use crate::update::prompt::{CHECK_EVERY, Context, SNOOZE, State, is_yes};
+
+    fn v(s: &str) -> Version {
+        Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn asks_only_when_interactive() {
+        let ok = Context {
+            tty: true,
+            ..Context::default()
+        };
+        assert!(ok.should_ask());
+        assert!(!Context::default().should_ask(), "not a terminal");
+        for c in [
+            Context { ci: true, ..ok },
+            Context { json: true, ..ok },
+            Context {
+                disabled: true,
+                ..ok
+            },
+            Context {
+                self_update: true,
+                ..ok
+            },
+        ] {
+            assert!(!c.should_ask(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn checks_daily() {
+        let s = State {
+            checked_at: 1000,
+            ..State::default()
+        };
+        assert!(State::default().check_due(5));
+        assert!(!s.check_due(1000 + CHECK_EVERY - 1));
+        assert!(s.check_due(1000 + CHECK_EVERY));
+        assert!(s.check_due(10), "clock went back");
+    }
+
+    #[test]
+    fn offers_newer_unless_snoozed() {
+        let cur = v("0.7.0");
+        let mut s = State {
+            latest: Some("0.8.0".into()),
+            ..State::default()
+        };
+        assert_eq!(s.offer(&cur, 50), Some(v("0.8.0")));
+        assert_eq!(s.offer(&v("0.8.0"), 50), None);
+        assert_eq!(s.offer(&v("0.9.0"), 50), None);
+        s.declined = Some("0.8.0".into());
+        s.declined_at = 100;
+        assert_eq!(s.offer(&cur, 100 + SNOOZE - 1), None);
+        assert_eq!(s.offer(&cur, 100 + SNOOZE), Some(v("0.8.0")));
+        s.latest = Some("0.9.0".into());
+        assert_eq!(
+            s.offer(&cur, 101),
+            Some(v("0.9.0")),
+            "new release asks again"
+        );
+        s.latest = Some("garbage".into());
+        assert_eq!(s.offer(&cur, 101), None);
+        assert_eq!(State::default().offer(&cur, 1), None);
+    }
+
+    #[test]
+    fn answers() {
+        for y in ["", "\n", "y", "Y\n", " yes "] {
+            assert!(is_yes(y), "{y:?}");
+        }
+        for n in ["n", "no", "N\n", "later"] {
+            assert!(!is_yes(n), "{n:?}");
+        }
+    }
+}

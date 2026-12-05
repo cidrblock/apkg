@@ -33,6 +33,12 @@ apkg self-update --check    # only report
 apkg self-update --version 0.7.0   # a specific version (may be older)
 ```
 
+When run on a terminal, apkg also checks for a newer release (at most once a
+day, 2-second timeout) and asks `apkg 0.8.0 is available (you have 0.7.0).
+Update now? [Y/n]`. Yes updates, then runs your command on the new version;
+no skips that version for a day. It never asks in CI, with `--json`, or when
+stdin/stderr is not a terminal; `APKG_NO_UPDATE_CHECK=1` turns it off.
+
 It downloads the archive for this platform, checks it against the release's
 `.sha256`, runs the new binary once, then swaps it in atomically. If the
 binary's directory is not writable, rerun with permission to write there

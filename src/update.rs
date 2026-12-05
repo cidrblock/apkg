@@ -8,15 +8,17 @@
 //! 5. Swap it in with `self-replace` (atomic rename in the same directory).
 //!
 //! `APKG_UPDATE_REPO` / `APKG_UPDATE_API` override the source, for forks,
-//! mirrors and tests.
+//! mirrors and tests. [`prompt`] offers the same update on interactive runs.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use console::style;
 use semver::Version;
 use serde::Serialize;
 
+pub mod prompt;
 mod release;
 mod swap;
 
@@ -158,7 +160,7 @@ impl std::fmt::Display for UpdateReport {
     }
 }
 
-fn client(source: &Source) -> Result<reqwest::Client> {
+fn client(source: &Source, timeout: Option<Duration>) -> Result<reqwest::Client> {
     crate::oci::install_crypto_provider();
     use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
     let mut headers = HeaderMap::new();
@@ -172,10 +174,26 @@ fn client(source: &Source) -> Result<reqwest::Client> {
         v.set_sensitive(true);
         headers.insert(AUTHORIZATION, v);
     }
-    Ok(reqwest::Client::builder()
+    let mut b = reqwest::Client::builder()
         .user_agent(concat!("apkg/", env!("CARGO_PKG_VERSION")))
-        .default_headers(headers)
-        .build()?)
+        .default_headers(headers);
+    if let Some(t) = timeout {
+        b = b.timeout(t);
+    }
+    Ok(b.build()?)
+}
+
+/// The newest stable release, if it has a build for this platform.
+pub async fn latest(source: &Source, timeout: Option<Duration>) -> Result<Release> {
+    let http = client(source, timeout)?;
+    let all: Vec<Release> = get(&http, &source.release_url(None))
+        .await?
+        .json()
+        .await
+        .context("reading release metadata")?;
+    let release = newest(all).with_context(|| format!("{} has no releases", source.repo))?;
+    release.assets_for(TARGET)?;
+    Ok(release)
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
@@ -194,7 +212,7 @@ async fn get(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
 /// Look up, and unless `req.check`, install a release over `exe`.
 pub async fn run(source: &Source, req: &Request, exe: &Path) -> Result<UpdateReport> {
     let current = Version::parse(CURRENT)?;
-    let http = client(source)?;
+    let http = client(source, None)?;
     let what = match &req.version {
         Some(v) => format!("release v{v} of {}", source.repo),
         None => format!("the latest release of {}", source.repo),
