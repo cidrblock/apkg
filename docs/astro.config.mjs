@@ -10,7 +10,7 @@ export default defineConfig({
         starlight({
             title: 'apkg',
             description:
-                'Build, publish and install Ansible execution environments and collections: one static binary.',
+                'One tool for packaging, distributing and developing Ansible content: publish to and install from Galaxy, Automation Hub or your OCI registry.',
             logo: { src: './src/assets/logo.svg' },
             favicon: '/favicon.svg',
             social: [
