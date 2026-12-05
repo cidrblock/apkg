@@ -43,7 +43,16 @@ roles:
             spec: VersionSpec::Exact(semver::Version::new(7, 1, 0)),
         }
     );
-    assert_eq!(spec(&r.targets[3]), "latest", "'*' is the newest release");
+    assert_eq!(
+        r.targets[3],
+        Target::FromSource {
+            source: "https://galaxy.ansible.com".into(),
+            namespace: "community".into(),
+            name: "general".into(),
+            spec: VersionSpec::Latest,
+        },
+        "'*' is the newest release; source is honoured"
+    );
     assert_eq!(spec(&r.targets[4]), "2.0.0");
     assert_eq!(
         r.targets[5],
@@ -53,9 +62,37 @@ roles:
             tag: RefTag::Tag("1.0.0".into()),
         }
     );
-    assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
     assert!(r.warnings[0].contains("roles"), "{:?}", r.warnings);
-    assert!(r.warnings[1].contains("community.general: 'source'"));
+}
+
+#[test]
+fn tarballs_and_signatures() {
+    let r = parse(
+        "collections:\n  - name: https://example.invalid/acme-demo-1.0.0.tar.gz\n    type: url\n  - name: ./dist/acme-demo-1.0.0.tar.gz\n    type: file\n  - ./dist/acme-app-1.0.0.tar.gz\n  - name: a.b\n    signatures: [x]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        r.targets[0],
+        Target::Url("https://example.invalid/acme-demo-1.0.0.tar.gz".into())
+    );
+    assert_eq!(
+        r.targets[1],
+        Target::Tarball("./dist/acme-demo-1.0.0.tar.gz".into())
+    );
+    assert_eq!(
+        r.targets[2],
+        Target::Tarball("./dist/acme-app-1.0.0.tar.gz".into())
+    );
+    assert!(
+        r.warnings[0].contains("a.b: 'signatures'"),
+        "{:?}",
+        r.warnings
+    );
+    let e =
+        parse("collections:\n  - name: https://x/y.tar.gz\n    type: url\n    version: 1.0.0\n")
+            .unwrap_err();
+    assert!(format!("{e:#}").contains("takes no 'version'"), "{e:#}");
 }
 
 #[test]

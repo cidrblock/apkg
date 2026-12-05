@@ -40,6 +40,17 @@ pub enum Target {
     },
     /// `-e DIR`: a local collection checkout, installed editable.
     Editable(std::path::PathBuf),
+    /// `ns.name[:spec]` from one source only (`source:` in requirements.yml).
+    FromSource {
+        source: String,
+        namespace: String,
+        name: String,
+        spec: VersionSpec,
+    },
+    /// A collection tarball at an `http(s)://` URL.
+    Url(String),
+    /// A collection tarball on disk (`*.tar.gz`).
+    Tarball(std::path::PathBuf),
 }
 
 impl Target {
@@ -54,6 +65,12 @@ impl Target {
                 name: name.into(),
                 tag: tag.into(),
             });
+        }
+        if raw.starts_with("https://") || raw.starts_with("http://") {
+            return Ok(Self::Url(raw.into()));
+        }
+        if raw.ends_with(".tar.gz") {
+            return Ok(Self::Tarball(raw.into()));
         }
         if raw.contains('/') {
             return parse_reference(raw);
@@ -80,6 +97,17 @@ impl Target {
                 RefTag::Digest(d) => format!("{host}/{repo}@{d}"),
             },
             Self::Editable(dir) => format!("-e {}", dir.display()),
+            Self::FromSource {
+                source,
+                namespace,
+                name,
+                spec,
+            } => match spec {
+                VersionSpec::Latest => format!("{namespace}.{name} from {source}"),
+                s => format!("{namespace}.{name} {s} from {source}"),
+            },
+            Self::Url(u) => u.clone(),
+            Self::Tarball(p) => p.display().to_string(),
         }
     }
 }

@@ -22,6 +22,37 @@ pub const EMPTY_MEDIA_TYPE: &str = "application/vnd.oci.empty.v1+json";
 pub const EMPTY_CONFIG: &[u8] = b"{}";
 
 /// `sha256:<hex>` of `data`.
+/// Why a registry lookup came back empty, when it is not a real failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// Unknown repository, tag or manifest (404, NAME_UNKNOWN, ...).
+    NotFound,
+    /// Unauthorized or denied: missing, or private to someone else. Some
+    /// registries (quay.io) answer this for repositories that do not exist.
+    Denied,
+}
+
+/// Classify a registry error as "not there" rather than a failure.
+pub fn missing(e: &anyhow::Error) -> Option<Missing> {
+    use oci_client::errors::{OciDistributionError as E, OciErrorCode as C};
+    e.chain().find_map(|c| match c.downcast_ref::<E>()? {
+        E::ImageManifestNotFoundError(_) => Some(Missing::NotFound),
+        E::ServerError { code: 404, .. } => Some(Missing::NotFound),
+        E::ServerError {
+            code: 401 | 403, ..
+        } => Some(Missing::Denied),
+        E::AuthenticationFailure(_) => Some(Missing::Denied),
+        E::RegistryError { envelope, .. } => envelope.errors.iter().find_map(|o| match o.code {
+            C::NameUnknown | C::ManifestUnknown | C::NotFound | C::BlobUnknown => {
+                Some(Missing::NotFound)
+            }
+            C::Unauthorized | C::Denied => Some(Missing::Denied),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
 pub fn sha256_digest(data: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(data)))
 }

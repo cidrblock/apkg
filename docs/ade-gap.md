@@ -7,19 +7,18 @@ flow, ansible-dev-tools (bundles ade) and the pytest-ansible docs.
 
 ## Verdict
 
-**Not a drop-in replacement today.** apkg covers ade's core loop
-(venv + collections + one Python resolution + editable) for content hosted
-in an **OCI registry**. Most collections live on Galaxy or Automation Hub,
-which apkg cannot reach, and ade's environment flags and management
-subcommands are missing. Milestones 5–9 below close that; 5 is the one
-that decides viability.
+**Viable; not yet a drop-in replacement.** Since v0.9.0 apkg covers ade's
+core loop (venv + collections + one Python resolution + editable) for
+collections on Galaxy, Automation Hub and OCI registries, with the same
+`ansible.cfg` servers and tokens. ade's environment flags and management
+subcommands are still missing; Milestones 6–9 below close that.
 
 ## Feature comparison
 
 | ade | apkg today | Gap |
 |---|---|---|
-| Collections from Galaxy / Automation Hub (via `ansible-galaxy`, honors `ansible.cfg` servers and tokens) | OCI registry only | **Blocking.** M5 |
-| git / URL / tarball sources in `requirements.yml` | Rejected with an error | M5 (tarball/URL), later (git) |
+| Collections from Galaxy / Automation Hub (via `ansible-galaxy`, honors `ansible.cfg` servers and tokens) | Done in M5 (v0.9.0): native v3 client, same `ansible.cfg` servers and tokens | — |
+| git / URL / tarball sources in `requirements.yml` | Tarball files and URLs done (M5); git rejected | later (git) |
 | `--venv` (default `.venv`, created) | `--venv`; else `$VIRTUAL_ENV`, else `.venv` only if it exists | Small: M6 makes `.venv` the default when `-e` is used |
 | `-p/--python` interpreter | None (`uv venv` default) | M6. Flag clash: apkg `-p` is ansible-galaxy's `--collections-path` |
 | `--acv` ansible-core version, branch or URL (`devel`, `stable-2.16`) | ansible-core only via `requires_ansible`; none if absent | M6 |
@@ -42,7 +41,7 @@ in the same tool; single static binary.
 
 ## Plan
 
-**M5 — Galaxy and Automation Hub sources (decides viability).**
+**M5 — Galaxy and Automation Hub sources (decides viability). Done in v0.9.0.**
 Native Galaxy v3 API client: list versions, resolve with the existing
 resolver, download the tarball and verify the API's sha256, then the same
 wheel/venv path as OCI. Sources are an ordered list in `apkg.toml`

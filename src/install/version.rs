@@ -36,7 +36,7 @@ impl VersionSpec {
         Ok(Self::Range(req))
     }
 
-    fn matches(&self, v: &Version) -> bool {
+    pub fn matches(&self, v: &Version) -> bool {
         match self {
             Self::Latest => v.pre.is_empty(),
             Self::Exact(want) => v == want,

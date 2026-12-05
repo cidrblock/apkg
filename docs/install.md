@@ -103,10 +103,10 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 | 2 | Wheel synthesis (`--wheel-dir`) | Done |
 | 3 | Transitive collection resolution from `MANIFEST.json` dependencies (`--no-deps` to skip); install into a venv (`--venv`, `$VIRTUAL_ENV`, `.venv`): all collection wheels by path in one `uv pip install` (pip fallback) | Done |
 | 4 | `-r requirements.yml`; editable local installs (`-e ./path`) | Done |
+| 5 | Galaxy / Automation Hub sources (native v3 client, `ansible.cfg` servers and tokens), `[[source]]` list with namespace pins, `--server`, `source:` in requirements.yml, tarball files and URLs | Done |
 
-Not planned unless asked: `--galaxy-fallback` to Galaxy/Automation Hub for
-dependencies missing from the registry (adds a second trust source and its
-API); `--system` installs.
+Not planned unless asked: `--system` installs. Signature checking
+(`signatures:`) comes after the ade milestones.
 
 ## Dependency resolution (`src/install/resolve.rs`)
 
@@ -120,11 +120,65 @@ API); `--system` installs.
   either. The fix is a version on the command line.
 - `*`, `>=1.0.0,<2.0.0` and bare versions (exact) parse as in
   ansible-galaxy; `!=` is not supported yet.
-- Lookups go to the configured registry. With none, dependencies of a full
+- Lookups go through the source list (next section). A missing dependency
+  is an error naming who needs it and what each source said. Never PyPI.
+
+## Sources (`src/install/source.rs`, `src/galaxy.rs`)
+
+An ordered list of OCI registries and Galaxy servers.
+
+- **Default** (no `[[source]]` in `apkg.toml`): the configured registry
+  (`--registry`, `APKG_REGISTRY`, `[registry] url`), then every Galaxy
+  server ansible-galaxy would use. With no registry, dependencies of a full
   reference `host/prefix/collections/ns/name:tag` are looked up under the
-  same `host/prefix`.
-- A missing dependency is an error naming who needs it. No Galaxy or PyPI
-  fallback.
+  same `host/prefix` first.
+- **`ansible.cfg`** is found and read as ansible-core does
+  (`$ANSIBLE_CONFIG`, `./ansible.cfg`, `~/.ansible.cfg`,
+  `/etc/ansible/ansible.cfg`): `[galaxy] server_list` and
+  `[galaxy_server.NAME]` (`url`, `token`, `auth_url`, `client_id`,
+  `client_secret`, `username`, `password`, `validate_certs`, `timeout`), the
+  `ANSIBLE_GALAXY_SERVER_<NAME>_<KEY>` overrides, `[galaxy] server`,
+  `ignore_certs`, `server_timeout`, and the token file (`token_path`,
+  default `~/.ansible/galaxy_token`) for the default server. Auth is chosen
+  in ansible-galaxy's order: username (Basic), `auth_url` (exchange the
+  offline token, Automation Hub), token (`Token`).
+- **`[[source]]`** replaces the default list:
+
+  ```toml
+  [[source]]                 # private collections: only from here
+  type = "registry"
+  url = "registry.internal/platform"
+  namespaces = ["acme"]
+
+  [[source]]
+  type = "galaxy"
+  name = "hub"
+  url = "https://hub.internal/api/galaxy/"
+  token_env = "HUB_TOKEN"    # never the token itself
+
+  [[source]]
+  type = "ansible-cfg"       # the ansible.cfg servers, in their order
+  ```
+
+- **Choosing a source.** A namespace pinned by any source is looked up only
+  in the sources pinning it. Otherwise the unpinned sources are tried in
+  order, and **the first that has the collection at all decides its
+  version**; later sources are never asked for a higher one.
+  ansible-galaxy instead takes the highest version across all servers,
+  which lets a public server shadow a private collection. A source that
+  answers 404 or an empty list counts as "not there"; a registry that
+  denies access (quay.io does for repositories that do not exist) too,
+  and the reason appears if nothing has it. Network and authentication
+  errors on a Galaxy server stop the install.
+- **`--server NAME|URL`** (`-s`, as ansible-galaxy) uses that one source for
+  everything; an unknown URL is a Galaxy server with the token file's
+  token. `source:` on a requirements.yml entry does the same for that entry
+  only (its dependencies use the list).
+- **Galaxy downloads** are checked against the sha256 the API publishes,
+  cached by it like registry blobs, and the tarball's own version must
+  match. Tarball files and URLs (`type: file|url`, or a `*.tar.gz` /
+  `https://` target) have no published digest; the report shows a warning
+  for URLs.
 
 ## `requirements.yml` (`src/install/requirements.rs`)
 

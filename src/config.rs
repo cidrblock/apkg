@@ -71,6 +71,43 @@ pub struct Config {
     pub collection: CollectionConfig,
     /// Extra annotations added to every pushed manifest.
     pub annotations: BTreeMap<String, String>,
+    /// Where `apkg install` looks collections up, in order (`[[source]]`).
+    /// Empty: the configured registry, then the `ansible.cfg` Galaxy
+    /// servers.
+    #[serde(rename = "source")]
+    pub sources: Vec<SourceConfig>,
+}
+
+/// One `[[source]]` entry.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceConfig {
+    #[serde(rename = "type")]
+    pub kind: SourceKind,
+    /// Label in output and for `--server`; defaults to the URL's host.
+    pub name: Option<String>,
+    /// Registry `host[/prefix]` or Galaxy server URL. Not for `ansible-cfg`.
+    pub url: Option<String>,
+    /// Only these namespaces come from this source, and only from it.
+    #[serde(default)]
+    pub namespaces: Vec<String>,
+    /// Registry: plain HTTP. Galaxy: skip TLS verification.
+    #[serde(default)]
+    pub insecure: bool,
+    /// Galaxy: environment variable holding an API token.
+    pub token_env: Option<String>,
+    /// Galaxy: token exchange URL (Automation Hub's sso.redhat.com);
+    /// the token from `token_env` is the offline token.
+    pub auth_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceKind {
+    Registry,
+    Galaxy,
+    /// Every Galaxy server `ansible-galaxy` would use (`ansible.cfg`).
+    AnsibleCfg,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

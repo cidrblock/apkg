@@ -101,21 +101,54 @@ fn entry_target(entry: &Value, warnings: &mut Vec<String>) -> Result<Target> {
     let name = field("name")?.context("missing 'name'")?;
     for (key, _) in entry {
         match key.as_str() {
-            Some("name" | "version" | "type") => {}
-            Some(k @ ("source" | "signatures")) => warnings.push(format!(
-                "{name}: '{k}' is an ansible-galaxy setting; ignored (apkg uses the registry)"
-            )),
+            Some("name" | "version" | "type" | "source") => {}
+            Some("signatures") => {
+                warnings.push(format!("{name}: 'signatures' is not checked yet; ignored"))
+            }
             _ => bail!("{name}: unexpected key {}", describe(key)),
         }
     }
+    let version = field("version")?.filter(|v| !v.is_empty() && v != "*");
+    let source = field("source")?.filter(|s| !s.is_empty());
     match field("type")?.as_deref() {
         None | Some("galaxy" | "oci") => {}
+        Some(t @ ("url" | "file")) => {
+            if version.is_some() || source.is_some() {
+                bail!("{name}: a type {t} entry takes no 'version' or 'source'");
+            }
+            return Ok(if t == "url" {
+                Target::Url(name)
+            } else {
+                Target::Tarball(name.into())
+            });
+        }
         Some(t) => bail!(
-            "{name}: type '{t}' is not supported; apkg installs from an OCI registry \
+            "{name}: type '{t}' is not supported \
              (use apkg install -e <dir> for a local checkout)"
         ),
     }
-    let version = field("version")?.filter(|v| !v.is_empty() && v != "*");
+    if let Some(source) = source {
+        if name.contains('/') {
+            bail!("{name}: a full reference names its registry; drop 'source'");
+        }
+        let raw = match &version {
+            Some(v) => format!("{name}:{v}"),
+            None => name.clone(),
+        };
+        return match collection_target(&raw)? {
+            Target::Collection {
+                namespace,
+                name,
+                spec,
+            } => Ok(Target::FromSource {
+                source,
+                namespace,
+                name,
+                spec,
+            }),
+            _ => bail!("{name}: 'source' needs a namespace.name"),
+        };
+    }
     if name.contains('/') {
         if version.is_some() {
             bail!("{name}: a full reference carries its own tag; drop 'version'");
