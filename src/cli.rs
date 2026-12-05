@@ -190,6 +190,19 @@ pub struct InstallArgs {
     /// Do not check the system packages (bindep) collections declare.
     #[arg(long)]
     pub no_system_check: bool,
+    /// Collections outside the venv / -p directory that ansible-core would
+    /// use instead: warn after installing, cfg (point ./ansible.cfg at this
+    /// workspace), restrictive (refuse while any exist), or none.
+    #[arg(
+        long,
+        visible_alias = "isolation-mode",
+        alias = "im",
+        value_enum,
+        default_value_t,
+        env = "APKG_ISOLATION",
+        value_name = "MODE"
+    )]
+    pub isolation: crate::isolation::Mode,
     /// Look collections up only in this source: a Galaxy server URL, or the
     /// name of an ansible.cfg server or [[source]] entry.
     #[arg(short = 's', long, value_name = "NAME|URL")]

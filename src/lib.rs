@@ -14,6 +14,7 @@ pub mod doctor;
 pub mod ee;
 pub mod galaxy;
 pub mod install;
+pub mod isolation;
 pub mod oci;
 pub mod platform;
 pub mod report;

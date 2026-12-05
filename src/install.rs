@@ -80,6 +80,9 @@ pub struct Options {
     pub with: Vec<String>,
     /// Check declared system packages with bindep after installing.
     pub system_check: bool,
+    /// `--isolation`: keep collections outside the destination from
+    /// shadowing the installed ones.
+    pub isolation: crate::isolation::Mode,
 }
 
 /// Install every target. `registry` is the configured registry, needed for
@@ -128,7 +131,39 @@ pub async fn install(
     }
     let resolution = resolve::resolve(&src, roots, !opts.no_deps).await?;
     report.not_followed = resolution.not_followed.clone();
+    let dest = isolation_dest(opts);
+    let cfg_action = match dest {
+        Some(d) => crate::isolation::preflight(opts.isolation, &ansible, &cwd, d, opts.dry_run)?,
+        None => None,
+    };
     install_collections(opts, cache, &resolution.nodes, &mut report)?;
+    if let Some(d) = dest
+        && opts.isolation != crate::isolation::Mode::None
+    {
+        // Read the config again: --isolation cfg may have just changed it.
+        let fresh;
+        let ansible = if cfg_action.is_some() && !opts.dry_run {
+            fresh = crate::galaxy::ansible_cfg::Inputs::from_env(&cwd)?;
+            &fresh
+        } else {
+            &ansible
+        };
+        let mut installed: std::collections::HashMap<String, String> = match d {
+            crate::isolation::Dest::Venv(v) => crate::isolation::venv_collections(v),
+            crate::isolation::Dest::CollectionsPath(p) => {
+                crate::isolation::collections_in(&p.join("ansible_collections"))
+            }
+        }
+        .into_iter()
+        .filter_map(|f| Some((f.fqcn, f.version?)))
+        .collect();
+        for n in &resolution.nodes {
+            installed.insert(n.fqcn(), n.version.to_string());
+        }
+        let mut iso = crate::isolation::check(opts.isolation, ansible, &cwd, d, &installed);
+        iso.ansible_cfg = cfg_action;
+        report.isolation = Some(iso);
+    }
     Ok(report)
 }
 
@@ -307,6 +342,16 @@ fn install_collections(
         .filter(|(ok, _)| *ok)
         .and_then(|(_, text)| venv::parse_show_version(&text));
     Ok(())
+}
+
+/// Where ansible-core has to find this install's collections: the venv,
+/// else the `-p` directory. `--wheel-dir` alone installs nothing.
+fn isolation_dest(opts: &Options) -> Option<crate::isolation::Dest<'_>> {
+    use crate::isolation::Dest;
+    opts.venv
+        .as_deref()
+        .map(Dest::Venv)
+        .or_else(|| opts.collections_path.as_deref().map(Dest::CollectionsPath))
 }
 
 /// Check the system packages the installed collections declare.

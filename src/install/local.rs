@@ -72,6 +72,22 @@ pub fn snapshot(dir: &Path, extras: &[String]) -> Result<Fetched> {
         }
     }
     let digest = format!("sha256:{}", hex::encode(hash.finalize()));
+    // A checkout has galaxy.yml, not the MANIFEST.json of a built
+    // collection. Write one, so the copy is recognised as an installed
+    // collection (re-runs into -p, ansible-galaxy collection list).
+    if !archive.files.contains_key("MANIFEST.json") {
+        let manifest = serde_json::json!({
+            "collection_info": &archive.info,
+            "format": 1,
+        });
+        archive.files.insert(
+            "MANIFEST.json".to_owned(),
+            File {
+                data: serde_json::to_vec_pretty(&manifest)?,
+                mode: 0o644,
+            },
+        );
+    }
     Ok(Fetched {
         reference: root.display().to_string(),
         digest: digest.clone(),

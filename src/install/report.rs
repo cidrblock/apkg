@@ -34,6 +34,9 @@ pub struct InstallReport {
     /// requirements file, ...).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Whether ansible-core will use what was installed (`--isolation`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<crate::isolation::IsolationReport>,
 }
 
 /// One installed (or planned) collection or EE.
@@ -167,6 +170,23 @@ impl fmt::Display for InstallReport {
         }
         for w in &self.warnings {
             writeln!(f, "{} {w}", style("!").for_stdout().yellow().bold())?;
+        }
+        if let Some(iso) = &self.isolation {
+            if let Some(a) = &iso.ansible_cfg {
+                let mark = if a.dry_run {
+                    style("•").for_stdout().cyan()
+                } else {
+                    style("✔").for_stdout().green().bold()
+                };
+                writeln!(f, "{mark} {a}")?;
+            }
+            for w in iso
+                .lines()
+                .iter()
+                .skip(usize::from(iso.ansible_cfg.is_some()))
+            {
+                writeln!(f, "{} {w}", style("!").for_stdout().yellow().bold())?;
+            }
         }
         Ok(())
     }
