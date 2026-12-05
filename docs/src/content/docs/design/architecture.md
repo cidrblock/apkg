@@ -15,7 +15,10 @@ src/
 ├── lib.rs            modules are public for integration tests
 ├── cli.rs            clap definitions; cli/dispatch.rs runs subcommands
 ├── config.rs         apkg.toml, env/flag precedence, registry + templates
-├── detect.rs         EE vs collection detection, YAML validation
+├── content.rs        content types: descriptor table, Content trait, flag checks
+│   ├── ee.rs         execution environments
+│   └── collection.rs collections
+├── detect.rs         table-driven project detection, YAML validation
 ├── workspace.rs      project root, .apkg-out, shared annotations, tag rules
 ├── runner.rs         CommandSpec, host-vs-container toolchain, HostFacts
 ├── ui.rs             step progress (spinner / plain / -v), failure log
@@ -100,6 +103,7 @@ testable without Podman or a registry.
 | 46 | Galaxy publishing via the built-in v3 client (`artifacts/collections/` upload, import task polled with backoff to 30 s), not `ansible-galaxy collection publish` | Same servers, credentials and TLS settings as install; import errors and warnings surface in apkg's output. `--server` takes an ansible.cfg name or a URL, like ansible-galaxy's `--server` |
 | 47 | `--server` alone publishes only to Galaxy; an explicit `--registry` adds the registry | A registry in `apkg.toml` should not cause a surprise push when someone asked for Galaxy; both in one command is explicit and builds once |
 | 48 | Users run only `apkg`; ansible-galaxy and ansible-builder are internal steps that can be replaced without interface changes | Lets apkg drop those dependencies later (see [Roadmap](/apkg/design/roadmap/)) with no change for users |
+| 49 | Content types are a descriptor table (`content::TYPES`) plus a `Content` trait; `build`/`publish` dispatch through it, `[project] type` picks a type when manifests for several exist | apkg is meant to package every Ansible content type (AI skills, AI plugins, automation flows). A new type is one module and one table entry; the command line, detection and flag checks do not change. See [content types](/apkg/design/content-types/). |
 
 ### ade compatibility and PyPI (M9)
 

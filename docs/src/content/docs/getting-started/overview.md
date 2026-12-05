@@ -23,6 +23,11 @@ and `ade`. Where apkg needs ansible-galaxy or ansible-builder today it runs
 them for you, so your commands stay the same as it takes over that work
 ([roadmap](/apkg/design/roadmap/)).
 
+Collections and EEs are the first content types. The goal is one tool for
+every kind of Ansible content, including AI skills, AI plugins and
+automation flows as they arrive: same commands, same registries, one
+catalog ([content types](/apkg/design/content-types/)).
+
 ```text
 execution-environment.yml ─► ansible-builder create ─► podman build ─► introspect ─► push image
                                                                                      + catalog (annotations / referrer)
@@ -50,8 +55,9 @@ pushed natively. Installing needs neither ansible-core nor ansible-galaxy.
 ## Project type
 
 `apkg build` and `apkg publish` detect the project from
-`execution-environment.yml` or `galaxy.yml` in `--path` (default `.`). A
-directory with both is an error.
+`execution-environment.yml` or `galaxy.yml` in `--path` (default `.`). If
+a directory has both, set `[project] type` in `apkg.toml`
+([content types](/apkg/design/content-types/)).
 
 ## Output
 

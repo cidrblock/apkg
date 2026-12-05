@@ -32,6 +32,11 @@ for you where it needs them today. Your commands stay the same as apkg
 takes over more of that work itself
 ([roadmap](https://cidrblock.github.io/apkg/design/roadmap/)).
 
+**Built for every Ansible content type.** Collections and EEs are the
+first; AI skills, AI plugins and automation flows are planned on the same
+commands and registries
+([content types](https://cidrblock.github.io/apkg/design/content-types/)).
+
 **Documentation: <https://cidrblock.github.io/apkg/>**
 
 | Instead of | Run |

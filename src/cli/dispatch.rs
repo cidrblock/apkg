@@ -1,6 +1,7 @@
 //! Subcommand implementations.
 
 use super::*;
+use crate::content::{BuildOptions, PublishOptions};
 
 /// Run a parsed command line.
 pub fn run(cli: Cli) -> Result<ExitCode> {
@@ -144,11 +145,8 @@ fn root(path: &Path) -> Result<PathBuf> {
 pub(super) fn workspace(args: &ProjectArgs) -> Result<(Workspace, Project)> {
     let root = root(&args.path)?;
     let config = Config::load(&root)?;
-    let project = detect::detect(&root)?;
-    let tool = match project {
-        Project::Ee(_) => "ansible-builder",
-        Project::Collection(_) => "ansible-galaxy",
-    };
+    let project = detect::detect(&root, config.project.kind.as_deref())?;
+    let tool = project.content().content_type().tool;
     let mode = config.runtime(args.runtime, env(config::ENV_RUNTIME))?;
     let image = config.toolchain_image(
         args.toolchain_image.as_deref(),
@@ -176,59 +174,36 @@ fn platforms(flags: &[String], config: &Config) -> Result<Vec<Platform>> {
     }
 }
 
-fn no_platform_flag_for_collections(p: &ProjectArgs) -> Result<()> {
-    if !p.platforms.is_empty() {
-        anyhow::bail!("--platform applies only to execution environments");
-    }
-    Ok(())
-}
-
 fn build(args: &BuildArgs) -> Result<Report> {
     let (ws, project) = workspace(&args.project)?;
     let p = &args.project;
-    match &project {
-        Project::Collection(c) => {
-            no_platform_flag_for_collections(p)?;
-            let tarball = crate::collection::build(&ws, c)?;
-            let info = &tarball.info;
-            let mut report = Report::new(
-                "collection",
-                format!("{}.{}:{}", info.namespace, info.name, info.version),
-            );
-            report.local = Some(tarball.path.display().to_string());
-            report.catalog = Some(
-                ws.out_dir()
-                    .join(workspace::CATALOG_FILE)
-                    .display()
-                    .to_string(),
-            );
-            Ok(report)
-        }
-        Project::Ee(e) => {
-            let registry = args
-                .registry
-                .as_deref()
-                .map(|r| ws.config.registry(Some(r), None, false))
-                .transpose()?;
-            let built = crate::ee::build(
-                &ws,
-                e,
-                registry.as_ref(),
-                p.tag.as_deref(),
-                &platforms(&p.platforms, &ws.config)?,
-                !p.no_introspect,
-                p.keep_build_dir,
-            )?;
-            let mut report = Report::new("ee", built.target.image.clone());
-            built.describe(&mut report);
-            Ok(report)
-        }
-    }
+    let content = project.content();
+    let t = content.content_type();
+    crate::content::check_flags(t, !p.platforms.is_empty(), false)?;
+    let opts = BuildOptions {
+        registry: args
+            .registry
+            .as_deref()
+            .map(|r| ws.config.registry(Some(r), None, false))
+            .transpose()?,
+        tag: p.tag.clone(),
+        platforms: if t.multi_platform {
+            platforms(&p.platforms, &ws.config)?
+        } else {
+            Vec::new()
+        },
+        introspect: !p.no_introspect,
+        keep_build_dir: p.keep_build_dir,
+    };
+    content.build(&ws, &opts)
 }
 
 fn publish(args: &PublishArgs) -> Result<Report> {
     let (ws, project) = workspace(&args.project)?;
     let p = &args.project;
+    let content = project.content();
+    let t = content.content_type();
+    crate::content::check_flags(t, !p.platforms.is_empty(), args.server.is_some())?;
     let registry = || -> Result<Registry> {
         ws.config.registry(
             args.registry.registry.as_deref(),
@@ -237,79 +212,25 @@ fn publish(args: &PublishArgs) -> Result<Report> {
         )
     };
     let rt = runtime()?;
-    let report = match &project {
-        Project::Collection(c) => {
-            no_platform_flag_for_collections(p)?;
-            // --server alone targets Galaxy only; with an explicit
-            // --registry it targets both.
-            let galaxy = args
-                .server
-                .as_deref()
-                .map(|name| -> Result<crate::collection::GalaxyTarget> {
-                    let inputs = crate::galaxy::ansible_cfg::Inputs::from_env(&ws.root)?;
-                    Ok(crate::collection::GalaxyTarget {
-                        server: crate::galaxy::ansible_cfg::select(&inputs, name)?,
-                        wait: !args.no_wait,
-                        timeout: std::time::Duration::from_secs(args.import_timeout),
-                    })
-                })
-                .transpose()?;
-            let to_registry = galaxy.is_none() || args.registry.registry.is_some();
-            let registry = to_registry.then(registry).transpose()?;
-            let tarball = crate::collection::build(&ws, c)?;
-            let mut report = match &registry {
-                Some(r) => rt.block_on(crate::collection::publish(
-                    &ws,
-                    &tarball,
-                    r,
-                    p.tag.as_deref(),
-                    args.dry_run,
-                ))?,
-                None => {
-                    let mut r = Report::new(
-                        "collection",
-                        format!(
-                            "{}.{} {}",
-                            tarball.info.namespace, tarball.info.name, tarball.info.version
-                        ),
-                    );
-                    r.local = Some(tarball.path.display().to_string());
-                    r
-                }
-            };
-            if let Some(g) = &galaxy {
-                rt.block_on(crate::collection::publish_galaxy(
-                    &tarball,
-                    g,
-                    args.dry_run,
-                    &mut report,
-                ))?;
-            }
-            report
-        }
-        Project::Ee(e) => {
-            if args.server.is_some() {
-                anyhow::bail!("--server publishes collections; EEs go to a registry");
-            }
-            let registry = registry()?;
-            let built = crate::ee::build(
-                &ws,
-                e,
-                Some(&registry),
-                p.tag.as_deref(),
-                &platforms(&p.platforms, &ws.config)?,
-                !p.no_introspect,
-                p.keep_build_dir,
-            )?;
-            rt.block_on(crate::ee::publish(
-                &ws,
-                &built,
-                &registry,
-                args.dry_run,
-                !args.no_index,
-            ))?
-        }
+    let opts = PublishOptions {
+        registry: &registry,
+        registry_flag: args.registry.registry.is_some(),
+        server: args.server.clone(),
+        wait: !args.no_wait,
+        import_timeout: std::time::Duration::from_secs(args.import_timeout),
+        tag: p.tag.clone(),
+        platforms: if t.multi_platform {
+            platforms(&p.platforms, &ws.config)?
+        } else {
+            Vec::new()
+        },
+        introspect: !p.no_introspect,
+        keep_build_dir: p.keep_build_dir,
+        dry_run: args.dry_run,
+        index: !args.no_index,
+        rt: &rt,
     };
+    let report = content.publish(&ws, &opts)?;
     if !p.keep_build_dir && !args.dry_run {
         ws.clean()?;
     }

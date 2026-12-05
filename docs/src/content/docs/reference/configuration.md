@@ -9,6 +9,10 @@ Precedence: command-line flag, then environment variable, then
 shows its default.
 
 ```toml
+[project]
+type = "ee"                          # ee | collection; default: detected
+                                     # needed only if both manifests exist
+
 [registry]
 url = "registry.internal/platform"   # no default; required for publish
 insecure = false                     # plain HTTP, no TLS verification

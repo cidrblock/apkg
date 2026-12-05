@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use crate::content;
+
 pub const EE_FILES: &[&str] = &["execution-environment.yml", "execution-environment.yaml"];
 pub const GALAXY_FILES: &[&str] = &["galaxy.yml", "galaxy.yaml"];
 
-/// What a project directory builds.
+/// What a project directory builds: one variant per content type
+/// (see [`crate::content`]).
 // One value per invocation, so the size difference is irrelevant.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
@@ -132,42 +135,48 @@ fn find(root: &Path, names: &[&str]) -> Option<String> {
         .map(|n| (*n).to_owned())
 }
 
-/// Detect and parse the project at `root`.
-pub fn detect(root: &Path) -> Result<Project> {
-    let ee = find(root, EE_FILES);
-    let galaxy = find(root, GALAXY_FILES);
-    match (ee, galaxy) {
-        (Some(_), Some(_)) => bail!(
-            "{} contains both an execution-environment.yml and a galaxy.yml; \
-             point --path at one of them",
+/// Detect and parse the project at `root`. `configured` is `apkg.toml`
+/// `[project] type`; it picks the type when manifests for several are
+/// present. Detection is driven by [`content::TYPES`].
+pub fn detect(root: &Path, configured: Option<&str>) -> Result<Project> {
+    if let Some(id) = configured {
+        let t = content::by_id(id)?;
+        let file = find(root, t.manifests).with_context(|| {
+            format!(
+                "apkg.toml sets [project] type = \"{id}\" but {} has no {}",
+                root.display(),
+                t.manifests[0]
+            )
+        })?;
+        return (t.parse)(root, file);
+    }
+    let found: Vec<_> = content::TYPES
+        .iter()
+        .filter_map(|t| find(root, t.manifests).map(|f| (*t, f)))
+        .collect();
+    match found.as_slice() {
+        [] => bail!(
+            "no {} found in {}",
+            content::TYPES
+                .iter()
+                .map(|t| t.manifests[0])
+                .collect::<Vec<_>>()
+                .join(" or "),
             root.display()
         ),
-        (Some(file), None) => {
-            let text = read(root, &file)?;
-            let definition = parse_ee(&text).with_context(|| format!("parsing {file}"))?;
-            Ok(Project::Ee(EeProject {
-                root: root.to_owned(),
-                file,
-                definition,
-            }))
-        }
-        (None, Some(file)) => {
-            let text = read(root, &file)?;
-            let galaxy = parse_galaxy(&text).with_context(|| format!("parsing {file}"))?;
-            Ok(Project::Collection(CollectionProject {
-                root: root.to_owned(),
-                file,
-                galaxy,
-            }))
-        }
-        (None, None) => bail!(
-            "no execution-environment.yml or galaxy.yml found in {}",
-            root.display()
+        [(t, file)] => (t.parse)(root, file.clone()),
+        many => bail!(
+            "{} contains both {}; set [project] type in apkg.toml or point --path at one of them",
+            root.display(),
+            many.iter()
+                .map(|(_, f)| f.as_str())
+                .collect::<Vec<_>>()
+                .join(" and ")
         ),
     }
 }
 
-fn read(root: &Path, file: &str) -> Result<String> {
+pub(crate) fn read(root: &Path, file: &str) -> Result<String> {
     let path = root.join(file);
     std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
 }
@@ -237,20 +246,32 @@ mod tests {
     #[test]
     fn detects_projects() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(detect(dir.path()).is_err());
+        assert!(detect(dir.path(), None).is_err());
 
         std::fs::write(dir.path().join("galaxy.yml"), GALAXY).unwrap();
         assert!(matches!(
-            detect(dir.path()).unwrap(),
+            detect(dir.path(), None).unwrap(),
             Project::Collection(_)
         ));
 
         std::fs::write(dir.path().join("execution-environment.yml"), EE_V3).unwrap();
-        let err = detect(dir.path()).unwrap_err().to_string();
+        let err = detect(dir.path(), None).unwrap_err().to_string();
         assert!(err.contains("both"), "{err}");
 
+        let p = detect(dir.path(), Some("collection")).unwrap();
+        assert!(matches!(p, Project::Collection(_)));
+        assert!(matches!(
+            detect(dir.path(), Some("ee")).unwrap(),
+            Project::Ee(_)
+        ));
+
         std::fs::remove_file(dir.path().join("galaxy.yml")).unwrap();
-        match detect(dir.path()).unwrap() {
+        let err = detect(dir.path(), Some("collection"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("has no galaxy.yml"), "{err}");
+        assert!(detect(dir.path(), Some("skill")).is_err());
+        match detect(dir.path(), None).unwrap() {
             Project::Ee(p) => assert_eq!(p.file, "execution-environment.yml"),
             other => panic!("unexpected {other:?}"),
         }
