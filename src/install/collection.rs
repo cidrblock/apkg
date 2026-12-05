@@ -122,7 +122,11 @@ pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
         };
         let built = wheel::build(archive, &python, &source, &mut item.warnings)?;
         let cached = ctx.cache.wheel_path(&f.layer_digest, &built.file_name)?;
-        cache::write_atomic(&cached, &built.bytes)?;
+        // Rewrite only when the bytes differ: uv caches a local wheel by
+        // path and modification time, so an untouched file is a cache hit.
+        if std::fs::read(&cached).ok().as_deref() != Some(&built.bytes[..]) {
+            cache::write_atomic(&cached, &built.bytes)?;
+        }
         step.done_with(&built.file_name);
         item.requires = built.requires;
         item.python_source = python.source;
