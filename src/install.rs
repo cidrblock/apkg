@@ -9,7 +9,7 @@
 //!   wheels in one `uv pip install`, which also installs every
 //!   collection's Python requirements.
 //!
-//! See docs/install.md for the design.
+//! See docs/src/content/docs/design/install.md for the design.
 
 use std::path::PathBuf;
 

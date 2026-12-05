@@ -14,7 +14,7 @@
 //!   when the bindep check found nothing missing (the VS Code extension
 //!   looks for it).
 //!
-//! See docs/ade.md.
+//! See docs/src/content/docs/ade/command-line.md.
 
 pub mod args;
 mod inspect;

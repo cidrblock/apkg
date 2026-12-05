@@ -9,7 +9,7 @@
 //! Collection-to-collection dependencies are deliberately **not**
 //! `Requires-Dist`: apkg resolves those itself against the registry and
 //! installs every collection wheel by file path, so a collection name is
-//! never looked up on PyPI (see docs/install.md).
+//! never looked up on PyPI (see docs/src/content/docs/design/install.md).
 
 use std::io::{Cursor, Write};
 

@@ -1,4 +1,7 @@
-# apkg as `ade`
+---
+title: "ade's command line"
+description: "Run tox-ansible, the VS Code extension and ade scripts on apkg, unchanged."
+---
 
 apkg runs ansible-dev-environment's (ade's) command line, so tools written
 for ade work without changes: tox-ansible, the VS Code extension's

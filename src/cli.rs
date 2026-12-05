@@ -44,7 +44,7 @@ pub enum Command {
     Index(IndexArgs),
     /// Check podman, rootless setup, toolchain image and registry credentials.
     Doctor(DoctorArgs),
-    /// Install collections and EEs from an OCI registry.
+    /// Install collections (Galaxy, Automation Hub, an OCI registry, local) and EEs.
     Install(InstallArgs),
     /// List the collections in a virtualenv or collections directory.
     List(LocationArgs),

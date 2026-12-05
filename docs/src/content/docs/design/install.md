@@ -1,7 +1,10 @@
-# `apkg install` — design
+---
+title: "Install design"
+description: "How apkg install resolves, fetches, verifies and installs collections."
+---
 
 Revised from the original design doc (Dec 2026). This file is the current
-plan; README.md documents what ships.
+plan; the guides on this site document what ships.
 
 ## Goal
 

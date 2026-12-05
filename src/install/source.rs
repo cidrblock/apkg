@@ -5,7 +5,7 @@
 //! are the only candidates; otherwise every unpinned source, in order. The
 //! first source that has the collection at all decides its version: a
 //! later source is never consulted for a higher one, so a public server
-//! cannot shadow a private collection (see docs/install.md, "Sources").
+//! cannot shadow a private collection (see docs/src/content/docs/design/install.md, "Sources").
 
 use anyhow::{Context, Result, bail};
 
