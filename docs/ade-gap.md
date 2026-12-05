@@ -7,15 +7,15 @@ flow, ansible-dev-tools (bundles ade) and the pytest-ansible docs.
 
 ## Verdict
 
-**Viable; not yet a drop-in replacement.** Since v0.9.0 apkg covers ade's
-core loop (venv + collections + one Python resolution + editable) for
-collections on Galaxy, Automation Hub and OCI registries, with the same
-`ansible.cfg` servers and tokens, and since v0.10.0 ade's environment
-flags (Python, ansible-core version or branch, ansible-dev-tools, extras,
-copied checkouts, bindep), and since v0.11.0 isolation (`--isolation
-warn|cfg|restrictive|none`, accepting `--im`), and since v0.12.0 `list`,
-`tree`, `check` and `uninstall`. The `ade` command-line contract remains:
-Milestone 9.
+**A drop-in replacement for ade's command line since v0.13.0.** apkg covers
+ade's core loop (venv + collections + one Python resolution + editable) for
+collections on Galaxy, Automation Hub and OCI registries with the same
+`ansible.cfg` servers and tokens (v0.9.0); ade's environment flags (v0.10.0);
+isolation (v0.11.0); `list`, `tree`, `check`, `uninstall` (v0.12.0); and
+ade's command line itself, run as `ade` or `apkg ade`, with tox-ansible's
+and the VS Code extension's exact commands tested (v0.13.0, docs/ade.md).
+Left: the first PyPI upload of `ansible-apkg`, then proposing the switch to
+the ade, tox-ansible and ansible-dev-tools owners.
 
 ## Feature comparison
 
@@ -34,8 +34,8 @@ Milestone 9.
 | Local non-editable install (copies git-tracked files) | `./dir` and `type: dir` (`git ls-files`, plus new untracked files) | Done (M6) |
 | `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | `--system-site-packages`, `--installer uv\|pip`; `--cpi` ≈ `-r FILE` | Done (M6); `--cpi` mapped in the M9 shim |
 | `list`, `inspect`, `tree`, `check`, `uninstall` | `apkg list`, `tree`, `check`, `uninstall` (also reads ade/ansible-galaxy installs); `check` adds `requires_ansible` and shadowing; ade's `inspect` ≈ `apkg --json list` | Done (M8) |
-| `ade` CLI contract used by tox-ansible, vscode-ansible | None | M9 |
-| Distribution: PyPI (`uv tool install`), in ansible-dev-tools and the dev-tools image | GitHub release binaries, `self-update` | M9 (PyPI wheel via maturin `bindings = "bin"`) |
+| `ade` CLI contract used by tox-ansible, vscode-ansible | `ade` (binary named `ade`, or `apkg ade`): same options, env vars, defaults, `--version`, exit codes; see docs/ade.md | Done (M9) |
+| Distribution: PyPI (`uv tool install`), in ansible-dev-tools and the dev-tools image | `ansible-apkg` wheels built from the release binaries (`apkg` only); publishing waits on PyPI trusted publishing | Done (M9) except the first PyPI upload |
 
 Where apkg is already ahead: digest-verified, cached downloads; no
 ansible-core or ansible-galaxy needed to install; collection dependencies
@@ -70,7 +70,7 @@ the collection wheels' metadata and `uv pip` (`uninstall` removes the
 `ansible-collection-*` distribution; `check` adds collection-range checks
 to `uv pip check`).
 
-**M9 — Adoption.** An `ade`-compatible entry point (same binary invoked as
+**M9 — Adoption. Done in v0.13.0 (PyPI upload pending).** An `ade`-compatible entry point (same binary invoked as
 `ade`, mapping `-p/--python`, `--acv`, `--im`, `--seed`, exit codes) so
 tox-ansible and vscode-ansible work unchanged; a PyPI wheel so
 `uv tool install apkg` and ansible-dev-tools can ship it. Then propose the

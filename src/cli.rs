@@ -17,7 +17,8 @@ use crate::workspace::{self, Workspace};
 #[command(
     name = "apkg",
     version,
-    about = "Build and publish Ansible execution environments and collections as OCI artifacts"
+    about = "Build and publish Ansible execution environments and collections as OCI artifacts",
+    after_help = "ansible-dev-environment's command line: `apkg ade --help` (or run this binary as `ade`)."
 )]
 pub struct Cli {
     /// More log output (-v info, -vv debug).
@@ -357,6 +358,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 
 mod dispatch;
 pub use dispatch::run;
+pub(crate) use dispatch::{check, install};
 
 #[cfg(test)]
 mod tests;

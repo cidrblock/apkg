@@ -9,6 +9,8 @@
 //! Never asked: when stdin or stderr is not a terminal, in CI (`CI` set),
 //! with `--json`, for `apkg self-update`, or with `APKG_NO_UPDATE_CHECK=1`.
 //! A failed check or update never stops the command the user ran.
+//! Installed from PyPI (`ansible-apkg`), apkg only says how to update with
+//! uv or pip, at most once a day.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
@@ -155,6 +157,19 @@ pub fn maybe_update(json: bool, self_update: bool) -> Option<ExitCode> {
         state.save(&path);
     }
     let offered = state.offer(&current, now)?;
+
+    // Installed from PyPI: pip owns the binary. Say how to update, once a
+    // day, and carry on.
+    if std::env::current_exe().is_ok_and(|e| super::pypi::installed_by_pypi(&e)) {
+        eprintln!(
+            "apkg {offered} is available (you have {current}). Update with {}.",
+            super::pypi::HOW
+        );
+        state.declined = Some(offered.to_string());
+        state.declined_at = now;
+        state.save(&path);
+        return None;
+    }
 
     eprint!("apkg {offered} is available (you have {current}). Update now? [Y/n] ");
     let _ = std::io::stderr().flush();

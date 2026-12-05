@@ -32,9 +32,11 @@ src/
 ├── isolation.rs      ansible-core's collections path, shadow checks
 ├── inventory.rs      what is installed in a venv / -p dir, read from disk
 ├── manage.rs         list, tree, check, uninstall over the inventory
+├── ade.rs            ade's command line (docs/ade.md), translated to apkg's
 ├── doctor.rs         preflight checks
 └── report.rs         human and JSON result output
 scripts/introspect.py embedded with include_str!
+packaging/wheel.py    release binary → PyPI wheel ansible-apkg (stdlib only)
 ```
 
 Rule of thumb: every module builds commands and manifests as plain values
@@ -92,6 +94,24 @@ testable without Podman or a registry.
 | 43 | Isolation default is `warn`, not ade's `cfg` | Writing `ansible.cfg` into a user's repo by default is intrusive; the warning names the exact copies that win, and `--isolation cfg` (or `APKG_ISOLATION=cfg`) opts in. The ade shim (M9) will default to `cfg` |
 | 44 | `--isolation cfg` creates `./ansible.cfg` from a copy of the config in effect instead of editing `~/.ansible.cfg` | ansible-core reads one config file: an empty new file would drop the user's Galaxy servers in that directory, and editing the home file changes every workspace |
 | 45 | Shadow check reports only installed collections found earlier on the path; `restrictive` fails on any collection there | Warnings stay actionable; `restrictive` keeps ade's "nothing outside the venv" meaning |
+
+### ade compatibility and PyPI (M9)
+
+* `ade` is a translation layer, not a second implementation: ade's options
+  parse with their own clap definition (every ade option is accepted, even
+  ones with no effect), become an `apkg` argv, and that argv parses with
+  apkg's own `Cli`. Tests assert the argv and that it parses.
+* `ade --version` prints the ade release the command line matches
+  (26.11.0), because callers gate features on it; apkg's version stays on
+  `apkg --version`.
+* PyPI name `ansible-apkg` (`apkg` there is CZ.NIC's packaging tool). The
+  wheels are the release binaries repackaged by `packaging/wheel.py` (one
+  static musl binary per Linux arch, tagged manylinux2014 + musllinux), not
+  a maturin build, so the PyPI binary is byte-identical to the GitHub one.
+  Only `apkg` is installed; an `ade` script would overwrite the real ade's.
+* A PyPI install belongs to pip: `self-update` refuses, and the update
+  prompt becomes a once-a-day "update with uv/pip" line. Detected by
+  `ansible_apkg-*.dist-info` in the binary's prefix.
 
 ## Dependencies
 

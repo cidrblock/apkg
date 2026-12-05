@@ -39,6 +39,29 @@ pub struct InstallReport {
     pub isolation: Option<crate::isolation::IsolationReport>,
 }
 
+impl InstallReport {
+    /// Anything to warn about: ade's exit code 2.
+    pub fn has_warnings(&self) -> bool {
+        !self.warnings.is_empty()
+            || self.items.iter().any(|i| !i.warnings.is_empty())
+            || self.system.as_ref().is_some_and(|s| !s.missing.is_empty())
+            || self
+                .isolation
+                .as_ref()
+                .is_some_and(|i| !i.shadows.is_empty() || !i.warnings.is_empty())
+    }
+
+    /// No system package the collections declare is missing (true when
+    /// none declare any; false when the check did not run).
+    pub fn system_ok(&self) -> bool {
+        !self.dry_run
+            && self
+                .system
+                .as_ref()
+                .is_none_or(|s| s.missing.is_empty() && s.skipped.is_none())
+    }
+}
+
 /// One installed (or planned) collection or EE.
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
 pub struct Item {

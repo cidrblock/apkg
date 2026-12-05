@@ -4,6 +4,7 @@
 //! The binary is a thin wrapper over [`cli`]; the modules are public so the
 //! integration tests can drive the same code paths.
 
+pub mod ade;
 pub mod auth;
 pub mod catalog;
 pub mod cli;

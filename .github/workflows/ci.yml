@@ -57,6 +57,34 @@ jobs:
         env:
           APKG_TEST_REGISTRY: localhost:5000
 
+  python:
+    name: ade command line + PyPI wheel (uv, pip)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: cargo test --test ade --test manage
+      - run: cargo build
+      - name: Wheel installs with uv and pip
+        run: |
+          v="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          python3 packaging/wheel.py --version "$v" --target x86_64-unknown-linux-musl \
+            --binary target/debug/apkg --out dist
+          uvx twine check --strict dist/*.whl
+          uv tool install dist/*.whl
+          "$(uv tool dir --bin)/apkg" --version | grep -qx "apkg $v"
+          python3 -m venv /tmp/v
+          /tmp/v/bin/pip install -q dist/*.whl
+          /tmp/v/bin/apkg ade --version
+          ln -s /tmp/v/bin/apkg /tmp/v/bin/ade
+          /tmp/v/bin/ade --version
+      - name: A PyPI install leaves updates to uv and pip
+        run: |
+          if /tmp/v/bin/apkg self-update 2>/tmp/err; then exit 1; fi
+          grep -q "pip install -U ansible-apkg" /tmp/err
+
   toolchain:
     name: e2e toolchain container + EE
     runs-on: ubuntu-latest
