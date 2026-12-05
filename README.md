@@ -100,7 +100,7 @@ script.
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
-| `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [-p DIR] [--wheel-dir DIR] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections and EEs from the registry. See [Installing](#installing). |
+| `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [-p DIR] [--wheel-dir DIR] [-s SERVER] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections from Galaxy, Automation Hub or the registry, and EEs. See [Installing](#installing). |
 | `apkg self-update [--check] [--version V] [--force]` | Replaces this binary with the newest (or given) GitHub release, after checking its `.sha256` and running it once. |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
@@ -136,9 +136,17 @@ Colors follow `NO_COLOR` and `CLICOLOR`/`CLICOLOR_FORCE`.
 
 ## Installing
 
-`apkg install` pulls what `apkg publish` pushed.
+`apkg install` installs collections from your registry (what `apkg publish`
+pushed) and from Galaxy or Automation Hub, using the servers and tokens in
+your `ansible.cfg`.
 
 ```sh
+# From Galaxy (or your ansible.cfg servers), with dependencies
+apkg install ansible.netcommon --venv .venv
+
+# One server only, by ansible.cfg name or URL
+apkg install cisco.ios -s automation_hub
+
 # Into a virtualenv (created if missing): cisco.ios, the collections it
 # depends on, and all their Python requirements, in one uv/pip install
 apkg install cisco.ios --venv .venv --registry quay.io/me
@@ -175,8 +183,9 @@ apkg install ee:apkg-ee-test:0.1.0
 | `ns.name:>=1.0,<2` | Highest version in the range |
 | `ee:name[:tag]` | EE image, pulled with podman |
 | `host/repo[:tag\|@digest]` | Any reference; apkg checks whether it is a collection or an image |
-| `-r requirements.yml` | Every entry under `collections:` (name, `version`, `type: galaxy\|oci`); `roles:` are skipped with a warning |
+| `-r requirements.yml` | Every entry under `collections:` (name, `version`, `source`, `type: galaxy\|oci\|file\|url`); `roles:` are skipped with a warning |
 | `-e DIR` | A local checkout with `galaxy.yml`, installed editable |
+| `path/ns-name-1.0.0.tar.gz`, `https://.../x.tar.gz` | A collection tarball (`type: file\|url` in requirements.yml) |
 
 - Downloads are verified against their digest and cached in
   `~/.cache/apkg` (`APKG_CACHE_DIR` to move it).
@@ -192,8 +201,13 @@ apkg install ee:apkg-ee-test:0.1.0
   version that satisfies every collection asking for it. If two collections
   want versions nothing satisfies, apkg stops and names both; pick one on the
   command line (`ansible.utils:6.0.0`). `--no-deps` installs only what you
-  named and lists what it skipped. Dependencies come only from the registry,
-  never from Galaxy or PyPI.
+  named and lists what it skipped. Never from PyPI.
+- **Sources.** By default the registry is asked first, then the
+  `ansible.cfg` Galaxy servers in order; the first that has a collection
+  decides its version. `[[source]]` in `apkg.toml` sets the list and can pin
+  namespaces to one source (`namespaces = ["acme"]`), so private
+  collections never come from a public server. See
+  [docs/install.md](docs/install.md#sources-srcinstallsourcers-srcgalaxyrs).
 - `--venv` hands every wheel to one `uv pip install` (or the venv's pip
   when uv is not installed), so the Python requirements of all collections
   are resolved together. Design: [docs/install.md](docs/install.md).

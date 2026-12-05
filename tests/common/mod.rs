@@ -44,7 +44,12 @@ pub fn apkg(home: &Path) -> Command {
         .env_remove("APKG_REGISTRY")
         .env_remove("APKG_RUNTIME")
         .env_remove("APKG_TOOLCHAIN_IMAGE")
-        .env_remove("RUST_LOG");
+        .env_remove("RUST_LOG")
+        .env_remove("ANSIBLE_CONFIG")
+        .env_remove("ANSIBLE_HOME")
+        .env_remove("ANSIBLE_GALAXY_SERVER")
+        .env_remove("ANSIBLE_GALAXY_SERVER_LIST")
+        .env_remove("ANSIBLE_GALAXY_TOKEN_PATH");
     cmd
 }
 

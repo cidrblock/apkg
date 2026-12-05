@@ -30,6 +30,7 @@ mod report;
 pub mod requirements;
 pub mod resolve;
 pub(crate) mod source;
+mod tarball;
 pub mod target;
 pub mod venv;
 pub mod version;
@@ -38,10 +39,10 @@ pub mod wheel;
 pub use report::{InstallReport, Item};
 
 use cache::Cache;
+use resolve::Fetch;
 use resolve::Root;
-use source::RegistrySource;
+use source::{Settings, Sources};
 use target::Target;
-use version::{VersionSpec, select_tag};
 
 /// How to install.
 #[derive(Debug, Clone, Default)]
@@ -63,6 +64,8 @@ pub struct Options {
     pub dry_run: bool,
     /// Plain HTTP / no TLS verification for full references.
     pub insecure: bool,
+    /// `--server NAME|URL`: look collections up in this source only.
+    pub server: Option<String>,
 }
 
 /// Install every target. `registry` is the configured registry, needed for
@@ -81,12 +84,29 @@ pub async fn install(
         dry_run: opts.dry_run,
         ..InstallReport::default()
     };
-    let mut src = RegistrySource::new(config, cache, registry)?;
+    let cwd = std::env::current_dir().context("finding the current directory")?;
+    let ansible = crate::galaxy::ansible_cfg::Inputs::from_env(&cwd)?;
+    let settings = Settings {
+        config,
+        cache,
+        registry,
+        server: opts.server.as_deref(),
+        ansible: &ansible,
+    };
+    let mut src = Sources::new(&settings)?;
     let mut roots = Vec::new();
     for target in targets {
-        let root = classify(config, registry, target, opts, &mut src, &mut report)
-            .await
-            .with_context(|| format!("installing {}", target.label()))?;
+        let root = classify(
+            config,
+            registry,
+            target,
+            opts,
+            &settings,
+            &mut src,
+            &mut report,
+        )
+        .await
+        .with_context(|| format!("installing {}", target.label()))?;
         roots.extend(root);
     }
     if roots.is_empty() {
@@ -104,7 +124,8 @@ async fn classify(
     registry: Option<&Registry>,
     target: &Target,
     opts: &Options,
-    src: &mut RegistrySource<'_>,
+    settings: &Settings<'_>,
+    src: &mut Sources<'_>,
     report: &mut InstallReport,
 ) -> Result<Option<Root>> {
     match target {
@@ -121,7 +142,6 @@ async fn classify(
             name,
             spec,
         } => {
-            configured(registry, target)?;
             need_collection_mode(opts)?;
             Ok(Some(Root::Named {
                 namespace: namespace.clone(),
@@ -151,7 +171,7 @@ async fn classify(
             let fetched = collection::fetch(
                 &client,
                 &config.collection,
-                src.cache,
+                settings.cache,
                 repo,
                 target.label(),
                 &manifest,
@@ -168,6 +188,29 @@ async fn classify(
                 );
             }
             Ok(Some(Root::Pinned(Box::new(local::fetched(dir)?))))
+        }
+        Target::FromSource {
+            source,
+            namespace,
+            name,
+            spec,
+        } => {
+            need_collection_mode(opts)?;
+            let only = src.named(settings, source)?;
+            let fetched = only.fetch(namespace, name, spec).await?;
+            Ok(Some(Root::Pinned(Box::new(fetched))))
+        }
+        Target::Url(url) => {
+            need_collection_mode(opts)?;
+            let f = tarball::from_url(url, settings.cache).await?;
+            report.warnings.push(format!(
+                "{url}: no published digest to check a URL download against"
+            ));
+            Ok(Some(Root::Pinned(Box::new(f))))
+        }
+        Target::Tarball(path) => {
+            need_collection_mode(opts)?;
+            Ok(Some(Root::Pinned(Box::new(tarball::from_file(path)?))))
         }
     }
 }
@@ -254,36 +297,6 @@ fn need_collection_mode(opts: &Options) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// The tag to install for `spec`.
-pub(crate) async fn resolve_tag(
-    client: &OciClient,
-    repo: &str,
-    spec: &VersionSpec,
-) -> Result<String> {
-    if let VersionSpec::Exact(v) = spec {
-        return Ok(crate::workspace::oci_tag(&v.to_string()));
-    }
-    let tags = client.list_tags(repo).await?;
-    if let Some((tag, _)) = select_tag(&tags, spec) {
-        return Ok(tag);
-    }
-    let mut versions: Vec<_> = tags
-        .iter()
-        .filter_map(|t| version::tag_version(t))
-        .collect();
-    versions.sort();
-    let shown: Vec<String> = versions
-        .iter()
-        .rev()
-        .take(10)
-        .map(|v| v.to_string())
-        .collect();
-    if shown.is_empty() {
-        bail!("no versions published");
-    }
-    bail!("no version matches {spec}; newest: {}", shown.join(", "))
 }
 
 /// `podman pull` for an EE.

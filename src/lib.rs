@@ -12,6 +12,7 @@ pub mod config;
 pub mod detect;
 pub mod doctor;
 pub mod ee;
+pub mod galaxy;
 pub mod install;
 pub mod oci;
 pub mod platform;

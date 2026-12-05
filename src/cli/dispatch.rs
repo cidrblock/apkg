@@ -284,6 +284,7 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
         force: args.force,
         dry_run: args.dry_run,
         insecure: args.registry.insecure,
+        server: args.server.clone(),
     };
     let cache = Cache::from_env()?;
     crate::ui::set_log_dir(&cache.root);

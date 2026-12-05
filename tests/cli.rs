@@ -236,7 +236,7 @@ fn bad_platform_is_reported() {
 fn install_explains_missing_registry_and_destination() {
     let home = tempfile::tempdir().unwrap();
     let o = apkg(home.path())
-        .args(["install", "cisco.ios", "-p", "x"])
+        .args(["install", "ee:net", "-p", "x"])
         .current_dir(home.path())
         .output()
         .unwrap();

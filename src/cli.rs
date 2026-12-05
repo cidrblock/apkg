@@ -163,6 +163,10 @@ pub struct InstallArgs {
     /// $VIRTUAL_ENV, else ./.venv if it exists.
     #[arg(long, value_name = "DIR")]
     pub venv: Option<PathBuf>,
+    /// Look collections up only in this source: a Galaxy server URL, or the
+    /// name of an ansible.cfg server or [[source]] entry.
+    #[arg(short = 's', long, value_name = "NAME|URL")]
+    pub server: Option<String>,
     /// Install only the named collections, not their collection
     /// dependencies.
     #[arg(long)]
