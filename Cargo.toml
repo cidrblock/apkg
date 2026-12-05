@@ -1,6 +1,6 @@
 [package]
 name = "apkg"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Build and publish Ansible execution environments and collections as OCI artifacts"
@@ -22,7 +22,9 @@ flate2 = "1.1.11"
 hex = "0.4.3"
 indicatif = "0.18.6"
 oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+self-replace = "1.5.1"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

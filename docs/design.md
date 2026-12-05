@@ -76,6 +76,9 @@ testable without Podman or a registry.
 | 31 | `--venv` installs every wheel in one `uv pip install` by path, falling back to the venv's pip | One resolver run sees all collections' Python requirements together; paths (not names) mean collections can only come from the verified wheels. |
 | 32 | `-r` reads the ansible-galaxy requirements format only, no EE extension | ansible-galaxy rejects unknown top-level keys and types, so one file keeps working with both tools. |
 | 33 | `-e` installs an editable wheel holding a `.pth` (venv) or a symlink (`-p`); version `+editable` | No copy, edits are live; the local label makes uv/pip replace a registry install of the same version and vice versa. |
+| 34 | `self-update` picks the newest stable SemVer from the release list, not `/releases/latest` | All 0.x releases are marked GitHub "pre-release", which `/releases/latest` hides; SemVer pre-releases (`-rc.1`) are still skipped. |
+| 35 | `self-update` requires the `.sha256` asset, runs the new binary's `--version` before swapping, replaces via `self-replace` | A truncated or wrong download never replaces a working binary; the swap is an atomic rename in the same directory. |
+| 36 | No automatic "new version" check on other commands | No surprise network calls in CI or offline; `self-update --check` is explicit. |
 
 ## Dependencies
 
@@ -97,6 +100,8 @@ testable without Podman or a registry.
 | console | Colors and terminal detection (indicatif's own dependency); honors `NO_COLOR`/`CLICOLOR` |
 | semver | Collection versions and ranges; the same rules ansible-galaxy applies |
 | zip | Writes wheels (deflate only; no other formats compiled in) |
+| reqwest | GitHub API and release downloads for `self-update`; already in the tree via oci-client, same rustls/ring TLS |
+| self-replace | Atomically replaces the running executable (mitsuhiko; also handles Windows) |
 
 ## Testing
 

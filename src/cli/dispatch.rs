@@ -18,6 +18,14 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                 print!("{report}");
             }
         }
+        Command::SelfUpdate(args) => {
+            let report = self_update(&args)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{report}");
+            }
+        }
         Command::Doctor(args) => {
             let report = doctor(&args)?;
             if json {
@@ -288,4 +296,20 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
     ))?;
     report.warnings.splice(0..0, warnings);
     Ok(report)
+}
+
+fn self_update(args: &SelfUpdateArgs) -> Result<crate::update::UpdateReport> {
+    let exe = std::env::current_exe().context("finding the running apkg")?;
+    // Replace the real file, not a symlink pointing at it.
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let req = crate::update::Request {
+        version: args.version.clone(),
+        check: args.check,
+        force: args.force,
+    };
+    runtime()?.block_on(crate::update::run(
+        &crate::update::Source::from_env(),
+        &req,
+        &exe,
+    ))
 }

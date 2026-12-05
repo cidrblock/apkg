@@ -18,4 +18,5 @@ pub mod platform;
 pub mod report;
 pub mod runner;
 pub mod ui;
+pub mod update;
 pub mod workspace;
