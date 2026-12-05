@@ -199,3 +199,94 @@ fn up_to_date_and_refusals() {
         "no leftovers"
     );
 }
+
+/// Run `apkg <args>` as if on a terminal, answering `answer`.
+fn interactive(exe: &Path, api: &str, cache: &Path, args: &[&str], answer: &str) -> Output {
+    let mut child = Command::new(exe)
+        .args(args)
+        .env("APKG_UPDATE_API", api)
+        .env("APKG_UPDATE_REPO", "acme/apkg")
+        .env("APKG_UPDATE_ASSUME_TTY", "1")
+        .env("APKG_CACHE_DIR", cache)
+        .env_remove("CI")
+        .env_remove("APKG_NO_UPDATE_CHECK")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(answer.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+const ASKED: &str = "is available (you have";
+
+#[test]
+fn prompt_yes_updates_and_reruns() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let exe = copy_apkg(dir.path());
+    let api = fake_github("99.0.0", "99.0.0", false);
+
+    let o = interactive(
+        &exe,
+        &api,
+        cache.path(),
+        &["inspect", "missing.tar.gz"],
+        "\n",
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("apkg 99.0.0 is available"),
+        "{}",
+        text(&o)
+    );
+    // The re-run command is the new binary (a script printing its version).
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "apkg 99.0.0");
+    assert_eq!(version_of(&exe), "apkg 99.0.0");
+}
+
+#[test]
+fn prompt_no_skips_and_snoozes() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let exe = copy_apkg(dir.path());
+    let current = format!("apkg {}", env!("CARGO_PKG_VERSION"));
+    let api = fake_github("99.0.0", "99.0.0", false);
+    let args = ["inspect", "missing.tar.gz"];
+
+    let o = interactive(&exe, &api, cache.path(), &args, "n\n");
+    assert!(text(&o).contains(ASKED), "{}", text(&o));
+    assert!(text(&o).contains("Skipped"), "{}", text(&o));
+    assert!(
+        !o.status.success(),
+        "the original command ran: {}",
+        text(&o)
+    );
+    assert_eq!(version_of(&exe), current);
+
+    let o = interactive(&exe, &api, cache.path(), &args, "");
+    assert!(!text(&o).contains(ASKED), "declined today: {}", text(&o));
+
+    // Never asked in CI or with --json.
+    let fresh = tempfile::tempdir().unwrap();
+    let mut ci = Command::new(&exe);
+    ci.args(args)
+        .env("APKG_UPDATE_API", &api)
+        .env("APKG_UPDATE_REPO", "acme/apkg")
+        .env("APKG_UPDATE_ASSUME_TTY", "1")
+        .env("APKG_CACHE_DIR", fresh.path())
+        .env("CI", "true");
+    assert!(!text(&ci.output().unwrap()).contains(ASKED));
+    let o = interactive(&exe, &api, fresh.path(), &["--json", "inspect", "x"], "y\n");
+    assert!(!text(&o).contains(ASKED), "{}", text(&o));
+    assert_eq!(version_of(&exe), current);
+}
