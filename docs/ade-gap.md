@@ -12,8 +12,9 @@ core loop (venv + collections + one Python resolution + editable) for
 collections on Galaxy, Automation Hub and OCI registries, with the same
 `ansible.cfg` servers and tokens, and since v0.10.0 ade's environment
 flags (Python, ansible-core version or branch, ansible-dev-tools, extras,
-copied checkouts, bindep). Isolation checks, the management subcommands and
-the `ade` command-line contract remain: Milestones 7–9.
+copied checkouts, bindep), and since v0.11.0 isolation (`--isolation
+warn|cfg|restrictive|none`, accepting `--im`). The management subcommands and
+the `ade` command-line contract remain: Milestones 8–9.
 
 ## Feature comparison
 
@@ -28,7 +29,7 @@ the `ade` command-line contract remain: Milestones 7–9.
 | `-e '.[test]'` → `test-requirements.txt` | Same lookup, plus `pyproject.toml` optional-dependencies; several extras allowed | Done (M6) |
 | Python deps via ansible-builder introspect | `requirements.txt`, `meta/execution-environment.yml`, `pyproject.toml` | Parity in practice |
 | bindep system-package check | `uv tool run bindep -b`, warning; `--no-system-check` | Done (M6) |
-| Isolation `cfg` / `restrictive` / `none` | None | M7 |
+| Isolation `cfg` / `restrictive` / `none` | Same modes plus `warn` (default: names each shadowed collection); `cfg` never edits `~/.ansible.cfg` | Done (M7) |
 | Local non-editable install (copies git-tracked files) | `./dir` and `type: dir` (`git ls-files`, plus new untracked files) | Done (M6) |
 | `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | `--system-site-packages`, `--installer uv\|pip`; `--cpi` ≈ `-r FILE` | Done (M6); `--cpi` mapped in the M9 shim |
 | `list`, `inspect`, `tree`, `check`, `uninstall` | None | M8. Easier for apkg: its wheels are real pip distributions, so uninstall/list/check are `uv pip` operations |
@@ -58,7 +59,7 @@ Tarball URLs in `requirements.yml` in the same milestone.
 non-editable path installs, `--system-site-packages`, `--installer
 uv|pip`, bindep check as a warning.
 
-**M7 — Isolation.** Detect collections in `~/.ansible/collections`,
+**M7 — Isolation. Done in v0.11.0.** Detect collections in `~/.ansible/collections`,
 `/usr/share/ansible/collections` and `ANSIBLE_COLLECTIONS_PATH` that shadow
 the venv: warn by default, `--isolation restrictive` fails, `cfg` writes
 `ansible.cfg` as ade does.

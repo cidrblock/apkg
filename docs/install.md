@@ -105,6 +105,7 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 | 4 | `-r requirements.yml`; editable local installs (`-e ./path`) | Done |
 | 5 | Galaxy / Automation Hub sources (native v3 client, `ansible.cfg` servers and tokens), `[[source]]` list with namespace pins, `--server`, `source:` in requirements.yml, tarball files and URLs | Done |
 | 6 | Environment: `--python`, `--ansible-core`, `--with`, `--seed`, `--system-site-packages`, `--installer`; extras (`.[test]`); copied local checkouts (`./dir`, `type: dir`); default `./.venv` for checkouts; bindep check | Done |
+| 7 | Isolation: shadowed-collection report, `--isolation warn\|cfg\|restrictive\|none`, `apkg doctor` check | Done |
 
 Not planned unless asked: `--system` installs. Signature checking
 (`signatures:`) comes after the ade milestones.
@@ -241,6 +242,34 @@ What ade sets up around the collections, in the same single install:
   packages are a warning naming the collections; apkg never installs system
   packages. Without uv the check is skipped with a note.
 - The report shows the ansible-core version in the venv afterwards.
+
+## Isolation (`src/isolation.rs`)
+
+ansible-core's collection finder searches the configured collections path
+first and `sys.path` (the venv) after it, and the first copy of a
+collection wins. apkg resolves that path as ansible-core does:
+`ANSIBLE_COLLECTIONS_PATH` (then the pre-2.19 `..._PATHS`), else
+`[defaults] collections_path` (then `collections_paths`) in the config file
+in effect, else `$ANSIBLE_HOME/collections:/usr/share/ansible/collections`;
+`~` and `$VAR` expanded, relative entries against the cwd (environment) or
+the config file's directory, a trailing `ansible_collections` stripped.
+`collections_scan_sys_path = false` means no venv is searched at all.
+
+- **Shadows:** an installed collection (this run's, plus everything already
+  in the venv's `site-packages/ansible_collections`) that also sits in a
+  configured directory. For `-p DIR` only directories before `DIR` count,
+  and `DIR` missing from the path is its own warning.
+- **`cfg`** runs before installing. It refuses when `./ansible.cfg` would
+  not be read (`ANSIBLE_CONFIG` names another file, `ANSIBLE_COLLECTIONS_PATH`
+  is set, the directory is world-writable) and edits the file line by
+  line, keeping comments. ade edits `~/.ansible.cfg` when there is no
+  `./ansible.cfg`; apkg instead creates `./ansible.cfg` from a copy of the
+  file in effect, so Galaxy servers keep working and other workspaces are
+  untouched.
+- **`restrictive`** runs before installing and fails on any collection in
+  a configured directory (other than the `-p` destination), like ade.
+- A copied checkout (`./dir`) now gets a `MANIFEST.json` written from
+  `galaxy.yml`, so it is recognised as an installed collection.
 
 ## Editable installs (`src/install/local.rs`)
 

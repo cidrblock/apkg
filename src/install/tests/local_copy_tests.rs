@@ -72,9 +72,14 @@ fn copy_without_git_skips_junk() {
     assert!(f.archive.local.is_none());
     assert_eq!(f.extras, ["test"]);
     assert!(f.digest.starts_with("sha256:"));
+    // Written from galaxy.yml, as in a built collection.
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&f.archive.files["MANIFEST.json"].data).unwrap();
+    assert_eq!(manifest["collection_info"]["name"], f.archive.info.name);
     assert_eq!(
         names(&f.archive),
         [
+            "MANIFEST.json",
             "README.md",
             "bindep.txt",
             "galaxy.yml",

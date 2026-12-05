@@ -85,6 +85,9 @@ testable without Podman or a registry.
 | 40 | `--with`/`--seed`/extras join the one uv call; extras are wheel `Requires-Dist` | One resolution for everything, so conflicts surface at once. Checkouts are always reinstalled, so extras recorded in metadata never go stale. |
 | 41 | `./.venv` is created by default only for local checkouts | Matches ade for development work, without surprising someone who runs `apkg install cisco.ios` in an arbitrary directory. |
 | 42 | bindep check is a warning via `uv tool run bindep` | apkg cannot install system packages and they may matter only to some modules; uv fetches bindep on demand, so no extra install. |
+| 43 | Isolation default is `warn`, not ade's `cfg` | Writing `ansible.cfg` into a user's repo by default is intrusive; the warning names the exact copies that win, and `--isolation cfg` (or `APKG_ISOLATION=cfg`) opts in. The ade shim (M9) will default to `cfg` |
+| 44 | `--isolation cfg` creates `./ansible.cfg` from a copy of the config in effect instead of editing `~/.ansible.cfg` | ansible-core reads one config file: an empty new file would drop the user's Galaxy servers in that directory, and editing the home file changes every workspace |
+| 45 | Shadow check reports only installed collections found earlier on the path; `restrictive` fails on any collection there | Warnings stay actionable; `restrictive` keeps ade's "nothing outside the venv" meaning |
 
 ## Dependencies
 

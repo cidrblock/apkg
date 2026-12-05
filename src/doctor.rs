@@ -1,6 +1,7 @@
 //! `apkg doctor`: environment and credential preflight checks.
 
 use std::fmt;
+use std::path::Path;
 
 use console::style;
 
@@ -91,7 +92,58 @@ pub async fn run(
         &binfmt,
     ));
     checks.extend(registry_checks(registry).await);
+    if let Ok(cwd) = std::env::current_dir()
+        && let Ok(inputs) = crate::galaxy::ansible_cfg::Inputs::from_env(&cwd)
+    {
+        checks.push(isolation_check(&inputs, &cwd));
+    }
     DoctorReport { checks }
+}
+
+/// Collections on ansible-core's configured path win over any virtualenv's.
+pub fn isolation_check(inputs: &crate::galaxy::ansible_cfg::Inputs, cwd: &Path) -> Check {
+    use crate::isolation::SearchPath;
+    let sp = SearchPath::resolve(inputs, cwd);
+    if !sp.scan_sys_path {
+        return Check::new(
+            "isolation",
+            Status::Warn,
+            "collections_scan_sys_path is off: ansible-core ignores collections in virtualenvs",
+        );
+    }
+    let found = sp.collections(None);
+    if found.is_empty() {
+        return Check::new(
+            "isolation",
+            Status::Ok,
+            format!(
+                "no collections on ansible-core's collections path ({})",
+                sp.origin
+            ),
+        );
+    }
+    let mut names: Vec<&str> = found.iter().map(|f| f.fqcn.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let shown = if names.len() > 5 {
+        format!("{}, …", names[..5].join(", "))
+    } else {
+        names.join(", ")
+    };
+    Check::new(
+        "isolation",
+        Status::Warn,
+        format!(
+            "{} on ansible-core's collections path ({}) would win over a venv's copy: {shown}; \
+             `apkg install --isolation cfg` isolates a workspace",
+            if names.len() == 1 {
+                "1 collection".to_owned()
+            } else {
+                format!("{} collections", names.len())
+            },
+            sp.origin
+        ),
+    )
 }
 
 /// QEMU user-mode binary name for a Go architecture.

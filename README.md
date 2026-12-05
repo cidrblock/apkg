@@ -232,6 +232,21 @@ apkg install ee:apkg-ee-test:0.1.0
   in `meta/execution-environment.yml`) is checked with `uv tool run bindep`
   after installing; missing packages are a warning.
   `--no-system-check` skips it.
+- **Isolation.** ansible-core searches its collections path
+  (`~/.ansible/collections`, `/usr/share/ansible/collections`, or whatever
+  `ANSIBLE_COLLECTIONS_PATH` / `ansible.cfg` say) *before* a virtualenv,
+  so an old copy there silently wins. After installing, apkg names every
+  installed collection hidden that way. `--isolation` (ade's
+  `--isolation-mode` / `--im` also work; `APKG_ISOLATION` sets a default):
+
+  | Mode | Behaviour |
+  |---|---|
+  | `warn` (default) | Install, then report shadowed collections. |
+  | `cfg` | Set `collections_path = .` (or the `-p` directory) in `./ansible.cfg`, so only this workspace's collections count. A new `./ansible.cfg` starts as a copy of the config file in effect (`~/.ansible.cfg`), since ansible-core reads only one. `~/.ansible.cfg` itself is never edited. |
+  | `restrictive` | Refuse to install while any collection is on ansible-core's collections path. |
+  | `none` | No checks. |
+
+  `apkg doctor` reports collections on that path too.
 
 ## Toolchain runtime
 

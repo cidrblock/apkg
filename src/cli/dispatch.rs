@@ -328,6 +328,7 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
         ansible_core,
         with,
         system_check: !args.no_system_check,
+        isolation: args.isolation,
     };
     let cache = Cache::from_env()?;
     crate::ui::set_log_dir(&cache.root);
