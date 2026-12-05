@@ -1,0 +1,58 @@
+---
+title: apkg
+description: Build, publish and install Ansible execution environments and collections. One static binary.
+template: splash
+hero:
+  tagline: Build and publish Ansible execution environments and collections to an OCI registry, and install collections from Galaxy, Automation Hub or that registry. One static binary.
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: Get started
+      link: /apkg/getting-started/overview/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/cidrblock/apkg
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="Publish EEs" icon="rocket">
+    `apkg publish` builds an execution environment with ansible-builder and
+    podman, inspects it, and pushes the image with a catalog (ansible-core,
+    Python, collections, system packages) the Automation Portal can read.
+  </Card>
+  <Card title="Publish collections" icon="seti:archive">
+    Collections go to the registry as OCI artifacts with their
+    `MANIFEST.json`, README and portal annotations. No `oras` needed.
+  </Card>
+  <Card title="Install collections" icon="download">
+    `apkg install` reads your `ansible.cfg` servers and tokens, resolves
+    collection dependencies, checks every download against its checksum and
+    installs everything into a venv in a single uv run.
+  </Card>
+  <Card title="Dev environments" icon="laptop">
+    Editable checkouts with `[test]` extras, the ansible-core version or
+    branch you choose, ansible-dev-tools, and a warning when a stray copy in
+    `~/.ansible/collections` would shadow the venv's.
+  </Card>
+  <Card title="Runs as ade" icon="random">
+    apkg accepts ansible-dev-environment's command line, so tox-ansible and
+    the VS Code extension work unchanged.
+  </Card>
+  <Card title="One binary" icon="approve-check">
+    Static Linux and macOS builds, also on PyPI as `ansible-apkg`. Updates
+    itself, and asks before it does.
+  </Card>
+</CardGrid>
+
+## Where to next
+
+<CardGrid>
+  <LinkCard title="Quick start: publish an EE" href="/apkg/getting-started/quick-start-ee/" />
+  <LinkCard title="Quick start: a collection dev environment" href="/apkg/getting-started/quick-start-dev/" />
+  <LinkCard title="Command reference" href="/apkg/reference/cli/" />
+  <LinkCard title="Architecture and decisions" href="/apkg/design/architecture/" />
+</CardGrid>

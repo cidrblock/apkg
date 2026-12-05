@@ -1,4 +1,7 @@
-# apkg vs ade (ansible-dev-environment): gap analysis and plan
+---
+title: "apkg compared with ade"
+description: "Feature-by-feature comparison with ansible-dev-environment, and how the gap was closed."
+---
 
 Compared against ansible/ansible-dev-environment `main` (December 2026) and
 its callers: tox-ansible (`ade install [-e] . / -r FILE --venv DIR --acv V
@@ -13,7 +16,7 @@ collections on Galaxy, Automation Hub and OCI registries with the same
 `ansible.cfg` servers and tokens (v0.9.0); ade's environment flags (v0.10.0);
 isolation (v0.11.0); `list`, `tree`, `check`, `uninstall` (v0.12.0); and
 ade's command line itself, run as `ade` or `apkg ade`, with tox-ansible's
-and the VS Code extension's exact commands tested (v0.13.0, docs/ade.md).
+and the VS Code extension's exact commands tested (v0.13.0, [command line](/apkg/ade/command-line/)).
 Left: the first PyPI upload of `ansible-apkg`, then proposing the switch to
 the ade, tox-ansible and ansible-dev-tools owners.
 
@@ -34,7 +37,7 @@ the ade, tox-ansible and ansible-dev-tools owners.
 | Local non-editable install (copies git-tracked files) | `./dir` and `type: dir` (`git ls-files`, plus new untracked files) | Done (M6) |
 | `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | `--system-site-packages`, `--installer uv\|pip`; `--cpi` ≈ `-r FILE` | Done (M6); `--cpi` mapped in the M9 shim |
 | `list`, `inspect`, `tree`, `check`, `uninstall` | `apkg list`, `tree`, `check`, `uninstall` (also reads ade/ansible-galaxy installs); `check` adds `requires_ansible` and shadowing; ade's `inspect` ≈ `apkg --json list` | Done (M8) |
-| `ade` CLI contract used by tox-ansible, vscode-ansible | `ade` (binary named `ade`, or `apkg ade`): same options, env vars, defaults, `--version`, exit codes; see docs/ade.md | Done (M9) |
+| `ade` CLI contract used by tox-ansible, vscode-ansible | `ade` (binary named `ade`, or `apkg ade`): same options, env vars, defaults, `--version`, exit codes; see [command line](/apkg/ade/command-line/) | Done (M9) |
 | Distribution: PyPI (`uv tool install`), in ansible-dev-tools and the dev-tools image | `ansible-apkg` wheels built from the release binaries (`apkg` only); publishing waits on PyPI trusted publishing | Done (M9) except the first PyPI upload |
 
 Where apkg is already ahead: digest-verified, cached downloads; no

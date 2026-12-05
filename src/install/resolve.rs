@@ -2,7 +2,7 @@
 //!
 //! apkg resolves collection-to-collection dependencies itself, against
 //! registry tags, so collection names never reach pip/uv (see
-//! docs/install.md, "Dependency confusion").
+//! docs/src/content/docs/design/install.md, "Dependency confusion").
 //!
 //! Breadth-first from the requested collections: each collection gets the
 //! highest version satisfying every range seen so far. Requested
