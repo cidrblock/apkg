@@ -34,6 +34,24 @@ fn python(venv: &Path, code: &str) -> String {
     common::stdout(&out).trim().to_owned()
 }
 
+/// Every cached wheel with its modification time.
+fn wheel_mtimes(cache: &Path) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+    let mut out = Vec::new();
+    let mut stack = vec![cache.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "whl") {
+                out.push((p.clone(), e.metadata().unwrap().modified().unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 #[test]
 fn local_checkout_into_default_venv() {
     if apkg::runner::which("uv").is_none() || std::env::var_os("APKG_TEST_NO_PYPI").is_some() {
@@ -74,6 +92,23 @@ fn local_checkout_into_default_venv() {
         ),
         "2.19"
     );
+
+    // An unchanged wheel is not rewritten, so uv's cache (keyed by path and
+    // modification time) is hit on the next install.
+    let wheels = wheel_mtimes(&home.path().join("cache"));
+    assert!(!wheels.is_empty());
+    ok(run(
+        home.path(),
+        col,
+        &[
+            "install",
+            ".[test]",
+            "--venv",
+            "second",
+            "--no-system-check",
+        ],
+    ));
+    assert_eq!(wheel_mtimes(&home.path().join("cache")), wheels);
 
     // A copy, not a link: an edit shows up only after reinstalling, which
     // happens even though the version did not change.

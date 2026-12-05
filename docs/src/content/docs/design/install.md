@@ -72,6 +72,11 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
      overwritten without `--force`.
    - `--wheel-dir DIR`: write a wheel (below), cached under
      `~/.cache/apkg/wheels/<blob-hex>/`.
+     A cached wheel is rewritten only when its bytes change (wheels are
+     deterministic: fixed zip timestamps and order), because uv caches a
+     local wheel by path and modification time. A repeat install of the same
+     collections is then a full uv cache hit: nothing downloaded, nothing
+     unpacked; only the Galaxy metadata lookups touch the network.
    - `--venv DIR`: build the wheels the same way, then install all of them
      in one `uv pip install --python DIR/bin/python <wheel paths>`
      (`python -m pip install` when uv is not on `PATH`). The venv is created

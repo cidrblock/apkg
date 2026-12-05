@@ -36,10 +36,13 @@ impl<'a> GalaxySource<'a> {
             VersionSpec::Latest => fqcn.clone(),
             s => format!("{fqcn} {s}"),
         };
+        // The step covers the version listing too: on Galaxy that is most
+        // of an install's time, and it should show where it goes.
+        let step = ui::step(format!("Resolving {label} on {host}"));
         let Some(published) = self.client.versions(ns, name).await? else {
+            step.cancel();
             return Ok(Lookup::Missing(format!("not on {host}")));
         };
-        let step = ui::step(format!("Resolving {label} on {host}"));
         let version = pick(&published, spec).with_context(|| format!("{fqcn} on {host}"))?;
         let info = self
             .client

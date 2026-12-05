@@ -210,6 +210,14 @@ fn spinner_style() -> ProgressStyle {
 }
 
 impl Step {
+    /// Drop the step without a result line (it turned out not to apply).
+    pub fn cancel(mut self) {
+        self.finished = true;
+        if let Some(b) = state().bar.take() {
+            b.finish_and_clear();
+        }
+    }
+
     /// Finish successfully.
     pub fn done(self) {
         self.done_with("");
