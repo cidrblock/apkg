@@ -60,9 +60,9 @@ With rootless podman, using the example EE in
 [cidrblock/apkg-ee-test](https://github.com/cidrblock/apkg-ee-test):
 
 ```sh
-wget https://github.com/cidrblock/apkg/releases/download/v0.13.0/apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-tar xzf apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-sudo mv apkg-0.13.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+wget https://github.com/cidrblock/apkg/releases/download/v0.14.0/apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+sudo mv apkg-0.14.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
 
 git clone https://github.com/cidrblock/apkg-ee-test && cd apkg-ee-test
 podman login quay.io

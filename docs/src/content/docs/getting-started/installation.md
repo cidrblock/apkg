@@ -23,9 +23,9 @@ binaries for Linux (x86_64 and aarch64, musl) and macOS (x86_64 and arm64),
 each with a `.sha256`.
 
 ```sh
-wget https://github.com/cidrblock/apkg/releases/download/v0.13.0/apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-tar xzf apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-sudo mv apkg-0.13.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+wget https://github.com/cidrblock/apkg/releases/download/v0.14.0/apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+sudo mv apkg-0.14.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
 apkg --version
 ```
 

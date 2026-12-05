@@ -10,9 +10,9 @@ Try it end to end with the example EE in
 
 ```sh
 # 1. Install apkg (Linux x86_64 shown; other builds are on the releases page)
-wget https://github.com/cidrblock/apkg/releases/download/v0.13.0/apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-tar xzf apkg-0.13.0-x86_64-unknown-linux-musl.tar.gz
-sudo mv apkg-0.13.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+wget https://github.com/cidrblock/apkg/releases/download/v0.14.0/apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.14.0-x86_64-unknown-linux-musl.tar.gz
+sudo mv apkg-0.14.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
 
 # 2. Get an EE definition
 git clone https://github.com/cidrblock/apkg-ee-test
