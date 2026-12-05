@@ -252,7 +252,9 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
                 .map(|w| format!("{}: {w}", file.display())),
         );
     }
-    targets.extend(args.editable.iter().cloned().map(Target::Editable));
+    for raw in &args.editable {
+        targets.push(Target::editable(raw)?);
+    }
     // apkg.toml is optional here: install works from any directory.
     let config = Config::load(&args.path)?;
     // A registry is needed only for the `ns.name` / `ee:` shorthands, but a
@@ -267,24 +269,65 @@ fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
         Err(e) => return Err(e),
     };
     let explicit = args.collections_path.is_some() || args.wheel_dir.is_some();
+    let cwd = std::env::current_dir()?;
+    let mut create_venv = args.venv.is_some();
     let venv = match &args.venv {
         Some(v) => Some(v.clone()),
         None if explicit => None,
-        None => install::venv::default_venv(
-            std::env::var("VIRTUAL_ENV").ok().as_deref(),
-            &std::env::current_dir()?,
-        ),
+        None => {
+            match install::venv::default_venv(std::env::var("VIRTUAL_ENV").ok().as_deref(), &cwd) {
+                Some(v) => Some(v),
+                // A local checkout is development work: make ./.venv, as ade
+                // does.
+                None if targets.iter().any(Target::is_local_dir) => {
+                    create_venv = true;
+                    Some(cwd.join(".venv"))
+                }
+                None => None,
+            }
+        }
     };
+    let ansible_core = match &args.ansible_core {
+        Some(raw) => install::core::requirement(raw)?,
+        None => Some("ansible-core".to_owned()),
+    };
+    let mut with = args
+        .with
+        .iter()
+        .map(|w| install::core::check_with(w))
+        .collect::<Result<Vec<_>>>()?;
+    if args.seed {
+        with.push(install::core::SEED.to_owned());
+    }
+    let venv_only = args.python.is_some()
+        || args.ansible_core.is_some()
+        || !args.with.is_empty()
+        || args.seed
+        || args.system_site_packages;
+    if venv.is_none() && venv_only {
+        anyhow::bail!(
+            "--python, --ansible-core, --with, --seed and --system-site-packages \
+             need a virtualenv: add --venv <dir>"
+        );
+    }
     let opts = Options {
         collections_path: args.collections_path.clone(),
         wheel_dir: args.wheel_dir.clone(),
         venv,
-        create_venv: args.venv.is_some(),
+        create_venv,
         no_deps: args.no_deps,
         force: args.force,
         dry_run: args.dry_run,
         insecure: args.registry.insecure,
         server: args.server.clone(),
+        create: install::venv::Create {
+            python: args.python.clone(),
+            system_site_packages: args.system_site_packages,
+        },
+        installer: args.installer,
+        ansible_core,
+        with,
+        system_check: !args.no_system_check,
     };
     let cache = Cache::from_env()?;
     crate::ui::set_log_dir(&cache.root);

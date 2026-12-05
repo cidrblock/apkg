@@ -74,6 +74,8 @@ impl<'a> GalaxySource<'a> {
             digest: digest.clone(),
             layer_digest: digest,
             archive,
+            mutable: false,
+            extras: Vec::new(),
         })))
     }
 }

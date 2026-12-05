@@ -11,11 +11,10 @@
 //! roles: []                           # not installed by apkg; warned
 //! ```
 //!
-//! `type` may be absent, `galaxy` or `oci`: apkg looks every collection up
-//! in the configured registry either way. `source` and `signatures` are
-//! ansible-galaxy settings; they are ignored with a warning. Other types
-//! (`git`, `url`, `file`, `dir`, `subdirs`) are errors, since apkg cannot
-//! honour them.
+//! `type` absent, `galaxy` or `oci`: looked up in the sources (`source`
+//! picks one). `file` / `url`: a collection tarball. `dir`: a local
+//! checkout, copied. `signatures` is ignored with a warning; `git` and
+//! `subdirs` are errors.
 
 use std::path::Path;
 
@@ -112,19 +111,22 @@ fn entry_target(entry: &Value, warnings: &mut Vec<String>) -> Result<Target> {
     let source = field("source")?.filter(|s| !s.is_empty());
     match field("type")?.as_deref() {
         None | Some("galaxy" | "oci") => {}
-        Some(t @ ("url" | "file")) => {
+        Some(t @ ("url" | "file" | "dir")) => {
             if version.is_some() || source.is_some() {
                 bail!("{name}: a type {t} entry takes no 'version' or 'source'");
             }
-            return Ok(if t == "url" {
-                Target::Url(name)
-            } else {
-                Target::Tarball(name.into())
+            return Ok(match t {
+                "url" => Target::Url(name),
+                "file" => Target::Tarball(name.into()),
+                _ => Target::Dir {
+                    dir: name.into(),
+                    extras: Vec::new(),
+                },
             });
         }
         Some(t) => bail!(
             "{name}: type '{t}' is not supported \
-             (use apkg install -e <dir> for a local checkout)"
+             (use type: dir, or apkg install -e <dir> for an editable checkout)"
         ),
     }
     if let Some(source) = source {

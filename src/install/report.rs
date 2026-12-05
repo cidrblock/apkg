@@ -21,6 +21,12 @@ pub struct InstallReport {
     /// Command that would run (dry run with `--venv`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// ansible-core version in the virtualenv afterwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ansible_core: Option<String>,
+    /// System packages (bindep) the collections declare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<super::system::SystemCheck>,
     /// Collection dependencies skipped with `--no-deps`, `fqcn → range`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub not_followed: BTreeMap<String, String>,
@@ -115,13 +121,35 @@ impl fmt::Display for InstallReport {
             } else {
                 format!("{n} collections")
             };
+            let core = self
+                .ansible_core
+                .as_ref()
+                .map(|v| format!(", ansible-core {v}"))
+                .unwrap_or_default();
             writeln!(
                 f,
-                "{mark} {what} {verb} into virtualenv {} ({installer})",
+                "{mark} {what} {verb} into virtualenv {} ({installer}{core})",
                 style(venv).for_stdout().bold()
             )?;
             if let Some(c) = &self.command {
                 writeln!(f, "  {}", style(format!("$ {c}")).for_stdout().dim())?;
+            }
+        }
+        if let Some(sys) = &self.system {
+            let mark = style("!").for_stdout().yellow().bold();
+            let by = sys.declared_by.join(", ");
+            if !sys.missing.is_empty() {
+                writeln!(
+                    f,
+                    "{mark} system packages missing: {} (declared by {by}); \
+                     install them with your OS package manager",
+                    sys.missing.join(", ")
+                )?;
+            } else if let Some(why) = &sys.skipped {
+                writeln!(
+                    f,
+                    "{mark} system packages declared by {by} not checked ({why})"
+                )?;
             }
         }
         if !self.not_followed.is_empty() {

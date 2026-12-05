@@ -23,6 +23,7 @@ use crate::ui;
 pub mod archive;
 pub mod cache;
 mod collection;
+pub mod core;
 pub mod extract;
 pub mod local;
 pub mod pyreqs;
@@ -30,6 +31,7 @@ mod report;
 pub mod requirements;
 pub mod resolve;
 pub(crate) mod source;
+pub mod system;
 mod tarball;
 pub mod target;
 pub mod venv;
@@ -66,6 +68,18 @@ pub struct Options {
     pub insecure: bool,
     /// `--server NAME|URL`: look collections up in this source only.
     pub server: Option<String>,
+    /// How a missing virtualenv is created (`--python`,
+    /// `--system-site-packages`).
+    pub create: venv::Create,
+    /// `--installer`.
+    pub installer: venv::InstallerChoice,
+    /// ansible-core requirement installed with the collections; `None`
+    /// with `--ansible-core none`.
+    pub ansible_core: Option<String>,
+    /// More requirements for the same install (`--with`, `--seed`).
+    pub with: Vec<String>,
+    /// Check declared system packages with bindep after installing.
+    pub system_check: bool,
 }
 
 /// Install every target. `registry` is the configured registry, needed for
@@ -180,14 +194,18 @@ async fn classify(
             src.learn_fallback(&reg, repo, &fetched)?;
             Ok(Some(Root::Pinned(Box::new(fetched))))
         }
-        Target::Editable(dir) => {
+        Target::Dir { dir, extras } => {
+            need_collection_mode(opts)?;
+            Ok(Some(Root::Pinned(Box::new(local::snapshot(dir, extras)?))))
+        }
+        Target::Editable { dir, extras } => {
             if opts.collections_path.is_none() && opts.venv.is_none() {
                 bail!(
                     "an editable install needs --venv <dir> or -p <dir> \
                      (a wheel of a live checkout cannot be written with --wheel-dir)"
                 );
             }
-            Ok(Some(Root::Pinned(Box::new(local::fetched(dir)?))))
+            Ok(Some(Root::Pinned(Box::new(local::fetched(dir, extras)?))))
         }
         Target::FromSource {
             source,
@@ -223,11 +241,16 @@ fn install_collections(
     nodes: &[resolve::Node],
     report: &mut InstallReport,
 ) -> Result<()> {
-    let installer = venv::Installer::detect();
+    let installer = venv::Installer::select(opts.installer)?;
     // The venv exists before any collection is handled: editable installs
     // link into it.
     let py = match &opts.venv {
-        Some(venv) if !opts.dry_run => Some(venv::prepare(&installer, venv, opts.create_venv)?),
+        Some(venv) if !opts.dry_run => Some(venv::prepare(
+            &installer,
+            venv,
+            opts.create_venv,
+            &opts.create,
+        )?),
         _ => None,
     };
     let ctx = collection::Ctx { opts, cache };
@@ -239,26 +262,39 @@ fn install_collections(
         if let Some(w) = wheel {
             wheels.push(w);
             let a = &node.fetched.archive.info;
-            // An editable checkout may have moved or changed requirements
-            // without a version bump: always reinstall it.
-            if opts.force || node.fetched.archive.local.is_some() {
+            // A checkout or tarball may have changed without a version
+            // bump: always reinstall it.
+            if opts.force || node.fetched.mutable {
                 reinstall.push(wheel::distribution_name(&a.namespace, &a.name));
             }
         }
         report.items.push(item);
     }
+    if opts.system_check && !opts.dry_run {
+        system_check(&installer, nodes, report);
+    }
     let Some(venv) = &opts.venv else {
         return Ok(());
     };
+    let extra: Vec<String> = opts
+        .ansible_core
+        .iter()
+        .chain(&opts.with)
+        .cloned()
+        .collect();
     report.venv = Some(venv.display().to_string());
     report.installer = Some(installer.name().to_owned());
     let Some(py) = py else {
         let py = venv::python(venv);
-        let cmd = venv::install_command(&installer, &py, &[], &[]);
-        report.command = Some(format!("{} <{} wheels>", cmd.display(), nodes.len()));
+        let cmd = venv::install_command(&installer, &py, &[], &[], &[]);
+        let mut shown = format!("{} <{} wheels>", cmd.display(), nodes.len());
+        for e in &extra {
+            shown.push_str(&format!(" '{e}'"));
+        }
+        report.command = Some(shown);
         return Ok(());
     };
-    let cmd = venv::install_command(&installer, &py, &wheels, &reinstall);
+    let cmd = venv::install_command(&installer, &py, &wheels, &reinstall, &extra);
     let step = ui::step(format!(
         "Installing {} into {}",
         plural(wheels.len(), "collection"),
@@ -266,7 +302,30 @@ fn install_collections(
     ));
     cmd.run()?;
     step.done_with(installer.name());
+    report.ansible_core = venv::show_command(&installer, &py, "ansible-core")
+        .probe()
+        .filter(|(ok, _)| *ok)
+        .and_then(|(_, text)| venv::parse_show_version(&text));
     Ok(())
+}
+
+/// Check the system packages the installed collections declare.
+fn system_check(installer: &venv::Installer, nodes: &[resolve::Node], report: &mut InstallReport) {
+    let mut lines = Vec::new();
+    let mut declared_by = Vec::new();
+    for node in nodes {
+        if let Some(found) = system::declared(&node.fetched.archive) {
+            declared_by.push(node.fqcn());
+            for l in found {
+                if !lines.contains(&l) {
+                    lines.push(l);
+                }
+            }
+        }
+    }
+    if !declared_by.is_empty() {
+        report.system = Some(system::check(installer, declared_by, &lines));
+    }
 }
 
 fn plural(n: usize, word: &str) -> String {

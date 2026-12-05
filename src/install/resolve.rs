@@ -29,6 +29,11 @@ pub struct Fetched {
     /// Digest of the tarball layer.
     pub layer_digest: String,
     pub archive: Archive,
+    /// Contents can change without a version bump (local checkout,
+    /// tarball file or URL): always reinstalled into a virtualenv.
+    pub mutable: bool,
+    /// Optional dependency groups to install with it (`.[test]`).
+    pub extras: Vec<String>,
 }
 
 impl Fetched {

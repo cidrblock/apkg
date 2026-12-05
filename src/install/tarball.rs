@@ -21,6 +21,8 @@ fn fetched(reference: String, bytes: &[u8]) -> Result<Fetched> {
         digest: digest.clone(),
         layer_digest: digest,
         archive,
+        mutable: true,
+        extras: Vec::new(),
     })
 }
 

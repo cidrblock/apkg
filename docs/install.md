@@ -104,6 +104,7 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 | 3 | Transitive collection resolution from `MANIFEST.json` dependencies (`--no-deps` to skip); install into a venv (`--venv`, `$VIRTUAL_ENV`, `.venv`): all collection wheels by path in one `uv pip install` (pip fallback) | Done |
 | 4 | `-r requirements.yml`; editable local installs (`-e ./path`) | Done |
 | 5 | Galaxy / Automation Hub sources (native v3 client, `ansible.cfg` servers and tokens), `[[source]]` list with namespace pins, `--server`, `source:` in requirements.yml, tarball files and URLs | Done |
+| 6 | Environment: `--python`, `--ansible-core`, `--with`, `--seed`, `--system-site-packages`, `--installer`; extras (`.[test]`); copied local checkouts (`./dir`, `type: dir`); default `./.venv` for checkouts; bindep check | Done |
 
 Not planned unless asked: `--system` installs. Signature checking
 (`signatures:`) comes after the ade milestones.
@@ -185,12 +186,14 @@ An ordered list of OCI registries and Galaxy servers.
 The ansible-galaxy format, so one file serves both tools:
 
 - `collections:` entries are a name, or a mapping with `name`, optional
-  `version` (range, exact, `==x.y.z` or `*`) and `type` (`galaxy`, `oci` or
-  absent). `name` may be a full OCI reference (then no `version`).
-- `source` and `signatures` are ignored with a warning: apkg always uses the
-  registry. `roles:` are skipped with a warning.
-- Other types (`git`, `url`, `file`, `dir`, `subdirs`), unknown keys and a
-  roles-only (top-level list) file are errors.
+  `version` (range, exact, `==x.y.z` or `*`), `source` (a source name or
+  URL) and `type`: absent, `galaxy` or `oci` (looked up in the sources),
+  `file` or `url` (a tarball), `dir` (a local checkout, copied). `name` may
+  be a full OCI reference (then no `version`).
+- `signatures` is ignored with a warning. `roles:` are skipped with a
+  warning.
+- Types `git` and `subdirs`, unknown keys and a roles-only (top-level list)
+  file are errors.
 - EEs are not accepted: ansible-galaxy rejects any top-level key besides
   `collections` and `roles`, and any other `type`, so adding them would
   break the file for ansible-galaxy. Install EEs as targets
@@ -198,10 +201,51 @@ The ansible-galaxy format, so one file serves both tools:
 - `-r` repeats and mixes with targets and `-e`; everything is resolved
   together.
 
+## Environment (`src/install/core.rs`, `venv.rs`, `system.rs`)
+
+What ade sets up around the collections, in the same single install:
+
+- **ansible-core** is always a requirement of the venv install: bare
+  `ansible-core` (the newest the collections' `requires_ansible` allow, or
+  what is already installed), or `--ansible-core`: `2.19.4` → `==2.19.4`,
+  `2.19` → `==2.19.*`, a specifier as given, a branch or tag →
+  `ansible-core @ https://github.com/ansible/ansible/archive/<ref>.tar.gz`
+  (as ade does), a URL → `ansible-core @ <url>`, `none` → nothing. A
+  conflict with a collection's `requires_ansible` is uv's resolver error.
+- **`--with`** requirements (and `--seed` = `ansible-dev-tools`) are added
+  to the same call; values starting with `-` are refused so they cannot
+  become installer options.
+- **New venvs:** `--python` goes to `uv venv --python` (a version uv
+  downloads if needed, or an interpreter); with pip, `3.12` means
+  `python3.12`. `--system-site-packages` is passed through. An existing venv
+  is used as is, except that a `--python` version must match its
+  `pyvenv.cfg`.
+- **Default venv:** with no destination flag and no `$VIRTUAL_ENV`,
+  `./.venv` is used if it exists and created when a target is a local
+  checkout (`-e`, `./dir`), as ade does. Registry and Galaxy targets
+  still need a destination.
+- **Extras** (`DIR[test,lint]`, local checkouts only): ade's lookup,
+  `<extra>-requirements.txt`, then `requirements-<extra>.txt`, plus
+  `[project.optional-dependencies]` in `pyproject.toml`. They become plain
+  `Requires-Dist` of that collection's wheel (checkouts are always
+  reinstalled, so nothing goes stale). A missing extra is an error.
+- **Copied checkouts** (`apkg install ./dir`): the files `git ls-files
+  --cached --others --exclude-standard` lists (tracked plus new, minus
+  ignored), or outside git every file except `.git`, `__pycache__`, `.tox`,
+  `.venv`, `.mypy_cache` and `*.pyc`. Then the normal wheel path. Like
+  tarballs, they are reinstalled on every run, since the content can change
+  without a version bump.
+- **System packages:** each collection's `dependencies.system` from
+  `meta/execution-environment.yml` (file or inline list), else
+  `bindep.txt`, merged and checked with `uv tool run bindep -b`. Missing
+  packages are a warning naming the collections; apkg never installs system
+  packages. Without uv the check is skipped with a note.
+- The report shows the ansible-core version in the venv afterwards.
+
 ## Editable installs (`src/install/local.rs`)
 
-`apkg install -e DIR` takes a checkout with `galaxy.yml` (namespace, name
-and version are required). Nothing is copied.
+`apkg install -e DIR[extras]` takes a checkout with `galaxy.yml`
+(namespace, name and version are required). Nothing is copied.
 
 - **`--venv`:** an editable wheel with no collection files, only
   `<dist>.pth`. Its one line is a directory that holds

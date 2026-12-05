@@ -1,5 +1,7 @@
-//! Editable installs of a local collection checkout (`apkg install -e DIR`).
+//! Local collection checkouts: editable (`apkg install -e DIR`) and copied
+//! (`apkg install ./DIR`, [`snapshot`]).
 //!
+//! Editable:
 //! Nothing is copied. With `-p`, `<dir>/ansible_collections/<ns>/<name>`
 //! becomes a symlink to the checkout. With `--venv`, an editable wheel puts
 //! one `.pth` entry on `sys.path`: the directory above the checkout's own
@@ -12,12 +14,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::archive::Archive;
+use sha2::Digest;
+
+use super::archive::{Archive, File, clean_path};
 use super::extract::Outcome;
 use super::resolve::Fetched;
 
 /// A checkout as a resolution root.
-pub fn fetched(dir: &Path) -> Result<Fetched> {
+pub fn fetched(dir: &Path, extras: &[String]) -> Result<Fetched> {
     let archive = Archive::from_dir(dir)?;
     let path = archive
         .local
@@ -29,7 +33,120 @@ pub fn fetched(dir: &Path) -> Result<Fetched> {
         digest: format!("local:{path}"),
         layer_digest: String::new(),
         archive,
+        mutable: true,
+        extras: extras.to_vec(),
     })
+}
+
+/// A non-editable install of a checkout (`apkg install ./dir`): its files
+/// are read now and installed like a released collection.
+///
+/// In a git work tree the files are what `git ls-files` lists, tracked
+/// plus untracked-but-not-ignored, so build output, `.tox` and the like
+/// stay out. Elsewhere every file is taken except `.git`, `__pycache__`,
+/// `.tox`, `.venv` and `*.pyc`. Unreadable entries (links to directories,
+/// tracked files deleted from disk) are listed in `skipped`.
+pub fn snapshot(dir: &Path, extras: &[String]) -> Result<Fetched> {
+    let mut archive = Archive::from_dir(dir)?;
+    let root = archive.local.take().expect("from_dir sets local");
+    let paths = match git_files(&root) {
+        Some(p) => p,
+        None => walk(&root)?,
+    };
+    let mut hash = sha2::Sha256::new();
+    for rel in paths {
+        let Ok(clean) = clean_path(&rel) else {
+            archive.skipped.push(rel);
+            continue;
+        };
+        let full = root.join(&clean);
+        match std::fs::read(&full) {
+            Ok(data) => {
+                let mode = file_mode(&full);
+                hash.update(clean.as_bytes());
+                hash.update([0]);
+                hash.update(&data);
+                archive.files.insert(clean, File { data, mode });
+            }
+            Err(_) => archive.skipped.push(clean),
+        }
+    }
+    let digest = format!("sha256:{}", hex::encode(hash.finalize()));
+    Ok(Fetched {
+        reference: root.display().to_string(),
+        digest: digest.clone(),
+        layer_digest: digest,
+        archive,
+        mutable: true,
+        extras: extras.to_vec(),
+    })
+}
+
+/// `git ls-files` for `dir`, or `None` outside a git work tree.
+fn git_files(dir: &Path) -> Option<Vec<String>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut files: Vec<String> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect();
+    files.sort();
+    files.dedup();
+    Some(files)
+}
+
+const SKIP_DIRS: &[&str] = &[".git", "__pycache__", ".tox", ".venv", ".mypy_cache"];
+
+/// Every file under `dir`, relative, minus [`SKIP_DIRS`] and `*.pyc`.
+fn walk(dir: &Path) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let here = dir.join(&rel);
+        let entries =
+            std::fs::read_dir(&here).with_context(|| format!("reading {}", here.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = rel.join(&name);
+            if entry.path().is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if !name.ends_with(".pyc") {
+                out.push(path.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+#[cfg(unix)]
+fn file_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).map_or(0o644, |m| m.permissions().mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn file_mode(_path: &Path) -> u32 {
+    0o644
 }
 
 /// The `sys.path` entry that makes `checkout` importable as

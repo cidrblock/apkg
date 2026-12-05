@@ -30,7 +30,7 @@ fn checkout(parent: &Path, rel: &str) -> PathBuf {
 fn reads_a_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = checkout(tmp.path(), "src/demo");
-    let f = local::fetched(&dir).unwrap();
+    let f = local::fetched(&dir, &[]).unwrap();
     assert_eq!(f.archive.fqcn(), "acme.demo");
     assert_eq!(f.archive.info.version, "1.2.0");
     assert_eq!(f.archive.info.dependencies["acme.base"], ">=1.0.0");

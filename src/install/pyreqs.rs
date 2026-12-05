@@ -44,6 +44,37 @@ pub fn extract(archive: &Archive) -> PythonRequirements {
     out
 }
 
+/// The requirements of optional group `extra` (`-e '.[test]'`), looked up
+/// as ade does: `<extra>-requirements.txt`, then `requirements-<extra>.txt`,
+/// then `[project.optional-dependencies] <extra>` in `pyproject.toml`.
+/// `None` if the collection has none of them.
+pub fn extra(archive: &Archive, extra: &str) -> Option<PythonRequirements> {
+    let mut out = PythonRequirements::default();
+    for file in [
+        format!("{extra}-requirements.txt"),
+        format!("requirements-{extra}.txt"),
+    ] {
+        if archive.has(&file) {
+            let mut seen = BTreeSet::new();
+            read_requirements(archive, &file, &mut out, &mut seen);
+            out.source = Some(file);
+            return Some(out);
+        }
+    }
+    let text = archive.text("pyproject.toml")?;
+    let doc: toml::Table = toml::from_str(&text).ok()?;
+    let deps = doc
+        .get("project")?
+        .get("optional-dependencies")?
+        .get(extra)?
+        .as_array()?;
+    for d in deps.iter().filter_map(|d| d.as_str()) {
+        push(&mut out, d, "pyproject.toml");
+    }
+    out.source = Some(format!("pyproject.toml [{extra}]"));
+    Some(out)
+}
+
 /// `meta/execution-environment.yml` (or `.yaml`). Returns the source
 /// description when it named Python dependencies.
 fn from_ee_meta(archive: &Archive, out: &mut PythonRequirements) -> Option<String> {

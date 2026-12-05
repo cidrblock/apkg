@@ -109,16 +109,42 @@ fn copy_apkg(dir: &Path) -> std::path::PathBuf {
 }
 
 fn run(exe: &Path, api: &str, args: &[&str]) -> Output {
-    Command::new(exe)
-        .arg("self-update")
+    let mut cmd = Command::new(exe);
+    cmd.arg("self-update")
         .args(args)
         .env("APKG_UPDATE_API", api)
         .env("APKG_UPDATE_REPO", "acme/apkg")
         .env_remove("GH_TOKEN")
         .env_remove("GITHUB_TOKEN")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .env("NO_COLOR", "1");
+    output(&mut cmd)
+}
+
+/// Run `cmd`, retrying "text file busy": a freshly copied binary can still
+/// be open for writing in a child another test thread forked meanwhile.
+fn output(cmd: &mut Command) -> Output {
+    for _ in 0..50 {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("{cmd:?}: executable stayed busy");
+}
+
+/// `cmd.spawn()` with the same "text file busy" retry as [`output`].
+fn spawn(cmd: &mut Command) -> std::process::Child {
+    for _ in 0..50 {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("{cmd:?}: executable stayed busy");
 }
 
 fn text(o: &Output) -> String {
@@ -130,7 +156,7 @@ fn text(o: &Output) -> String {
 }
 
 fn version_of(exe: &Path) -> String {
-    let o = Command::new(exe).arg("--version").output().unwrap();
+    let o = output(Command::new(exe).arg("--version"));
     String::from_utf8_lossy(&o.stdout).trim().to_owned()
 }
 
@@ -202,8 +228,8 @@ fn up_to_date_and_refusals() {
 
 /// Run `apkg <args>` as if on a terminal, answering `answer`.
 fn interactive(exe: &Path, api: &str, cache: &Path, args: &[&str], answer: &str) -> Output {
-    let mut child = Command::new(exe)
-        .args(args)
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
         .env("APKG_UPDATE_API", api)
         .env("APKG_UPDATE_REPO", "acme/apkg")
         .env("APKG_UPDATE_ASSUME_TTY", "1")
@@ -215,9 +241,8 @@ fn interactive(exe: &Path, api: &str, cache: &Path, args: &[&str], answer: &str)
         .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stderr(std::process::Stdio::piped());
+    let mut child = spawn(&mut cmd);
     child
         .stdin
         .take()
@@ -285,7 +310,7 @@ fn prompt_no_skips_and_snoozes() {
         .env("APKG_UPDATE_ASSUME_TTY", "1")
         .env("APKG_CACHE_DIR", fresh.path())
         .env("CI", "true");
-    assert!(!text(&ci.output().unwrap()).contains(ASKED));
+    assert!(!text(&output(&mut ci)).contains(ASKED));
     let o = interactive(&exe, &api, fresh.path(), &["--json", "inspect", "x"], "y\n");
     assert!(!text(&o).contains(ASKED), "{}", text(&o));
     assert_eq!(version_of(&exe), current);
