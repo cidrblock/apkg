@@ -13,8 +13,9 @@ collections on Galaxy, Automation Hub and OCI registries, with the same
 `ansible.cfg` servers and tokens, and since v0.10.0 ade's environment
 flags (Python, ansible-core version or branch, ansible-dev-tools, extras,
 copied checkouts, bindep), and since v0.11.0 isolation (`--isolation
-warn|cfg|restrictive|none`, accepting `--im`). The management subcommands and
-the `ade` command-line contract remain: Milestones 8–9.
+warn|cfg|restrictive|none`, accepting `--im`), and since v0.12.0 `list`,
+`tree`, `check` and `uninstall`. The `ade` command-line contract remains:
+Milestone 9.
 
 ## Feature comparison
 
@@ -32,7 +33,7 @@ the `ade` command-line contract remain: Milestones 8–9.
 | Isolation `cfg` / `restrictive` / `none` | Same modes plus `warn` (default: names each shadowed collection); `cfg` never edits `~/.ansible.cfg` | Done (M7) |
 | Local non-editable install (copies git-tracked files) | `./dir` and `type: dir` (`git ls-files`, plus new untracked files) | Done (M6) |
 | `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | `--system-site-packages`, `--installer uv\|pip`; `--cpi` ≈ `-r FILE` | Done (M6); `--cpi` mapped in the M9 shim |
-| `list`, `inspect`, `tree`, `check`, `uninstall` | None | M8. Easier for apkg: its wheels are real pip distributions, so uninstall/list/check are `uv pip` operations |
+| `list`, `inspect`, `tree`, `check`, `uninstall` | `apkg list`, `tree`, `check`, `uninstall` (also reads ade/ansible-galaxy installs); `check` adds `requires_ansible` and shadowing; ade's `inspect` ≈ `apkg --json list` | Done (M8) |
 | `ade` CLI contract used by tox-ansible, vscode-ansible | None | M9 |
 | Distribution: PyPI (`uv tool install`), in ansible-dev-tools and the dev-tools image | GitHub release binaries, `self-update` | M9 (PyPI wheel via maturin `bindings = "bin"`) |
 
@@ -64,7 +65,7 @@ uv|pip`, bindep check as a warning.
 the venv: warn by default, `--isolation restrictive` fails, `cfg` writes
 `ansible.cfg` as ade does.
 
-**M8 — Management.** `apkg list|tree|check|uninstall --venv DIR`, built on
+**M8 — Management. Done in v0.12.0.** `apkg list|tree|check|uninstall --venv DIR`, built on
 the collection wheels' metadata and `uv pip` (`uninstall` removes the
 `ansible-collection-*` distribution; `check` adds collection-range checks
 to `uv pip check`).

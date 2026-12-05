@@ -101,6 +101,10 @@ script.
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
 | `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [--python V] [--ansible-core SPEC] [--with PKG] [--seed] [-p DIR] [--wheel-dir DIR] [-s SERVER] [--no-deps] [--force] [--dry-run]` | Installs collections from Galaxy, Automation Hub or the registry, and EEs. See [Installing](#installing). |
+| `apkg list [--venv DIR \| -p DIR]` | Lists installed collections: version, how they got there (wheel, editable, unmanaged, link), and copies elsewhere that shadow them. See [Managing installed collections](#managing-installed-collections). |
+| `apkg tree [NS.NAME...] [--venv DIR \| -p DIR]` | Installed collections with their collection dependencies; marks missing and out-of-range ones. |
+| `apkg check [--venv DIR \| -p DIR] [--no-python]` | Checks collection dependencies, `requires_ansible` against the installed ansible-core, and Python requirements (`pip check`). Exits non-zero on a problem. |
+| `apkg uninstall NS.NAME... [--venv DIR \| -p DIR] [--force] [--dry-run]` | Removes collections; refuses while other installed collections need them, unless `--force`. |
 | `apkg self-update [--check] [--version V] [--force]` | Replaces this binary with the newest (or given) GitHub release, after checking its `.sha256` and running it once. |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
@@ -247,6 +251,29 @@ apkg install ee:apkg-ee-test:0.1.0
   | `none` | No checks. |
 
   `apkg doctor` reports collections on that path too.
+
+## Managing installed collections
+
+```sh
+apkg list                      # $VIRTUAL_ENV, else ./.venv; or --venv DIR / -p DIR
+apkg tree                      # dependency tree from the collections nothing else needs
+apkg check                     # exit 1 if a requirement is not met
+apkg uninstall cisco.ios       # refuses while another collection needs it
+```
+
+- `list` and `tree` read the virtualenv from disk: collection wheels (from
+  apkg or any wheel installer), editable installs, and collections
+  `ansible-galaxy` (or ade) put in `site-packages/ansible_collections`
+  ("unmanaged").
+- `check` tests every collection dependency against the installed
+  version, and each `requires_ansible` against the venv's ansible-core.
+  A collection shadowed by a copy elsewhere on ansible-core's path is
+  checked at the version ansible-core will actually load. Then it runs
+  `uv pip check` (or `pip check`) for the Python packages.
+- `uninstall` removes wheels through uv/pip, so pip's records stay
+  right; their Python requirements stay installed, as with pip.
+  Unmanaged collections and `-p` directories are deleted; for an
+  editable install or a `-p` link, the checkout is left alone.
 
 ## Toolchain runtime
 

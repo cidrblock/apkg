@@ -45,8 +45,68 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Install collections and EEs from an OCI registry.
     Install(InstallArgs),
+    /// List the collections in a virtualenv or collections directory.
+    List(LocationArgs),
+    /// Show installed collections with their collection dependencies.
+    Tree(TreeArgs),
+    /// Check that installed collections' dependencies, ansible-core
+    /// requirements and Python requirements are met.
+    Check(CheckArgs),
+    /// Remove collections from a virtualenv or collections directory.
+    Uninstall(UninstallArgs),
     /// Replace this binary with the latest (or a given) GitHub release.
     SelfUpdate(SelfUpdateArgs),
+}
+
+/// Where `list`, `tree`, `check` and `uninstall` look.
+#[derive(Debug, Args, Clone)]
+pub struct LocationArgs {
+    /// Virtualenv to look in. Default: $VIRTUAL_ENV, else ./.venv.
+    #[arg(long, value_name = "DIR", conflicts_with = "collections_path")]
+    pub venv: Option<PathBuf>,
+    /// Collections directory to look in (holding ansible_collections/).
+    #[arg(short = 'p', long = "collections-path", value_name = "DIR")]
+    pub collections_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct TreeArgs {
+    /// Start from these collections. Default: every collection nothing
+    /// else depends on.
+    #[arg(value_name = "NS.NAME")]
+    pub collections: Vec<String>,
+    #[command(flatten)]
+    pub location: LocationArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    #[command(flatten)]
+    pub location: LocationArgs,
+    /// Skip `pip check` of the virtualenv's Python packages.
+    #[arg(long)]
+    pub no_python: bool,
+    /// Tool that runs `pip check`.
+    #[arg(long, value_enum, default_value_t)]
+    pub installer: crate::install::venv::InstallerChoice,
+}
+
+#[derive(Debug, Args)]
+pub struct UninstallArgs {
+    /// Collections to remove.
+    #[arg(value_name = "NS.NAME", required = true)]
+    pub collections: Vec<String>,
+    #[command(flatten)]
+    pub location: LocationArgs,
+    /// Remove even when other installed collections depend on it.
+    #[arg(long)]
+    pub force: bool,
+    /// Show what would be removed; change nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Tool that uninstalls from the virtualenv.
+    #[arg(long, value_enum, default_value_t)]
+    pub installer: crate::install::venv::InstallerChoice,
 }
 
 #[derive(Debug, Args, Clone)]

@@ -106,6 +106,7 @@ Tags are read as versions with `_` mapped back to `+` (publish writes
 | 5 | Galaxy / Automation Hub sources (native v3 client, `ansible.cfg` servers and tokens), `[[source]]` list with namespace pins, `--server`, `source:` in requirements.yml, tarball files and URLs | Done |
 | 6 | Environment: `--python`, `--ansible-core`, `--with`, `--seed`, `--system-site-packages`, `--installer`; extras (`.[test]`); copied local checkouts (`./dir`, `type: dir`); default `./.venv` for checkouts; bindep check | Done |
 | 7 | Isolation: shadowed-collection report, `--isolation warn\|cfg\|restrictive\|none`, `apkg doctor` check | Done |
+| 8 | Management: `apkg list`, `tree`, `check`, `uninstall` over an inventory read from disk | Done |
 
 Not planned unless asked: `--system` installs. Signature checking
 (`signatures:`) comes after the ade milestones.
@@ -303,3 +304,29 @@ the config file's directory, a trailing `ansible_collections` stripped.
 - Known gap: `ansible-galaxy collection list` reads only its collection
   paths and `site-packages`, so it does not list editable collections;
   ansible-core itself loads them.
+
+## Managing what is installed (`src/inventory.rs`, `src/manage.rs`)
+
+`Inventory::scan` reads a virtualenv or `-p` directory from disk, with no
+Python process:
+
+- **Wheel**: an `ansible_collection_*` dist-info; the collection is the
+  directory its `RECORD` lists under `ansible_collections/`.
+- **Editable**: a dist-info whose `RECORD` holds one top-level `.pth`; the
+  collection is the one under that path whose distribution name matches.
+- **Unmanaged**: `site-packages/ansible_collections/<ns>/<name>` that no
+  dist-info claims (ansible-galaxy, ade).
+- **Directory / Link** under `-p`.
+
+Versions and dependencies come from `MANIFEST.json` (else `galaxy.yml`),
+`requires_ansible` from `meta/runtime.yml`, ansible-core's version from its
+dist-info. The install's isolation report uses the same inventory, so
+editable collections are checked for shadowing too.
+
+`check` compares collection ranges with SemVer ordering (pre-releases
+count when they fit, `*` matches anything) and `requires_ansible` with a
+small PEP 440 subset (`src/inventory/pep440.rs`: `>= <= > < == != ~=`,
+`.*` wildcards). A dependency shadowed by a copy earlier on ansible-core's
+path is checked at the shadowing version, since that is the one loaded.
+`uninstall` refuses a collection others still depend on unless `--force`
+(or they go in the same run), and then lists what it left broken.

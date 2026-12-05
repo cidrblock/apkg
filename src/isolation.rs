@@ -293,18 +293,32 @@ fn version_of(manifest: &Path, galaxy: &Path) -> Option<String> {
 
 /// Collections in a virtualenv's `site-packages/ansible_collections`.
 pub fn venv_collections(venv: &Path) -> Vec<Found> {
-    let mut out = Vec::new();
-    let mut sites = Vec::new();
+    site_packages(venv)
+        .iter()
+        .flat_map(|site| collections_in(&site.join("ansible_collections")))
+        .collect()
+}
+
+/// The `site-packages` directories of a virtualenv that exist
+/// (`lib/pythonX.Y/site-packages`, `lib64/...`, `Lib/site-packages`), with
+/// `lib64` dropped when it is a link to `lib`.
+pub fn site_packages(venv: &Path) -> Vec<PathBuf> {
+    let mut sites: Vec<PathBuf> = Vec::new();
     for lib in ["lib", "lib64"] {
-        for py in subdirs_any(&venv.join(lib)) {
-            sites.push(py.join("site-packages"));
+        let mut pys = subdirs_any(&venv.join(lib));
+        pys.sort();
+        for py in pys {
+            let site = py.join("site-packages");
+            if site.is_dir() && !sites.iter().any(|s| same_dir(s, &site)) {
+                sites.push(site);
+            }
         }
     }
-    sites.push(venv.join("Lib").join("site-packages"));
-    for site in sites {
-        out.extend(collections_in(&site.join("ansible_collections")));
+    let win = venv.join("Lib").join("site-packages");
+    if win.is_dir() && !sites.iter().any(|s| same_dir(s, &win)) {
+        sites.push(win);
     }
-    out
+    sites
 }
 
 fn subdirs_any(dir: &Path) -> Vec<PathBuf> {
