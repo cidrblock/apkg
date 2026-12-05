@@ -19,6 +19,7 @@ use semver::Version;
 use serde::Serialize;
 
 pub mod prompt;
+pub mod pypi;
 mod release;
 mod swap;
 

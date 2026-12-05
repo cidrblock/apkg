@@ -177,7 +177,12 @@ impl fmt::Display for UninstallReport {
                 .map(|v| format!(" {v}"))
                 .unwrap_or_default();
             let how = match r.kind {
-                Kind::Editable => format!(" (editable; checkout {} left as is)", r.path.display()),
+                Kind::Editable => format!(
+                    " (editable; checkout {} left as is)",
+                    std::fs::canonicalize(&r.path)
+                        .unwrap_or_else(|_| r.path.clone())
+                        .display()
+                ),
                 Kind::Link => " (link; the checkout is left as is)".to_owned(),
                 Kind::Unmanaged => " (unmanaged)".to_owned(),
                 _ => String::new(),

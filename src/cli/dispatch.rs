@@ -92,7 +92,7 @@ fn scan(args: &LocationArgs) -> Result<crate::inventory::Inventory> {
     crate::inventory::Inventory::scan(location)
 }
 
-fn check(args: &CheckArgs) -> Result<crate::manage::check::CheckReport> {
+pub(crate) fn check(args: &CheckArgs) -> Result<crate::manage::check::CheckReport> {
     use crate::manage::check;
     let inv = scan(&args.location)?;
     let shadows = crate::manage::shadows(&inv, &std::env::current_dir()?);
@@ -321,7 +321,7 @@ fn doctor(args: &DoctorArgs) -> Result<crate::doctor::DoctorReport> {
     Ok(runtime()?.block_on(crate::doctor::run(&image, registry.as_ref(), &platforms)))
 }
 
-fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
+pub(crate) fn install(args: &InstallArgs) -> Result<crate::install::InstallReport> {
     use crate::install::{self, Options, cache::Cache, target::Target};
     let mut targets = args
         .targets
@@ -433,6 +433,13 @@ fn self_update(args: &SelfUpdateArgs) -> Result<crate::update::UpdateReport> {
     let exe = std::env::current_exe().context("finding the running apkg")?;
     // Replace the real file, not a symlink pointing at it.
     let exe = exe.canonicalize().unwrap_or(exe);
+    if !args.check && crate::update::pypi::installed_by_pypi(&exe) {
+        anyhow::bail!(
+            "apkg was installed from PyPI ({}); update it with {}",
+            crate::update::pypi::DIST,
+            crate::update::pypi::HOW
+        );
+    }
     let req = crate::update::Request {
         version: args.version.clone(),
         check: args.check,

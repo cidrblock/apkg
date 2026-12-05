@@ -85,8 +85,33 @@ jobs:
             ghcr.io/cidrblock/apkg-toolchain:${{ needs.verify.outputs.version }}
             ghcr.io/cidrblock/apkg-toolchain:latest
 
+  # The release binaries, repackaged as PyPI wheels (ansible-apkg).
+  wheels:
+    needs: [verify, binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          pattern: "*-*-*"
+          merge-multiple: true
+      - name: Build wheels
+        run: |
+          v="${{ needs.verify.outputs.version }}"
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin; do
+            tar xzf "archives/apkg-$v-$t.tar.gz" -C archives
+            python3 packaging/wheel.py --version "$v" --target "$t" \
+              --binary "archives/apkg-$v-$t/apkg" --out wheels
+          done
+          pipx run twine check --strict wheels/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels
+          path: wheels/*.whl
+
   release:
-    needs: [verify, binaries, toolchain-image]
+    needs: [verify, binaries, toolchain-image, wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,6 +123,10 @@ jobs:
           # *.dockerbuild record that is not a zip and fails the download.
           pattern: "*-*-*"
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels
+          path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -109,3 +138,22 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* \
               --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
           fi
+
+  # Off until PyPI trusted publishing is set up for ansible-apkg (pending
+  # publisher: this repo, release.yml, environment "pypi") and the repo
+  # variable PYPI_PUBLISH is "true".
+  pypi:
+    needs: [verify, wheels, release]
+    if: vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels
+          path: wheels
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: wheels/
