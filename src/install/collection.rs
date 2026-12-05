@@ -62,6 +62,8 @@ pub async fn fetch(
         digest: manifest.digest.clone(),
         layer_digest: layer.digest.clone(),
         archive,
+        mutable: false,
+        extras: Vec::new(),
     })
 }
 
@@ -112,7 +114,7 @@ pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
     let mut wheel_path = None;
     if opts.wheel_dir.is_some() || opts.venv.is_some() {
         let step = ui::step(format!("Building wheel for {} {version}", item.name));
-        let python = pyreqs::extract(archive);
+        let python = python_requirements(node)?;
         item.warnings.extend(python.warnings.iter().cloned());
         let source = wheel::Source {
             reference: f.reference.clone(),
@@ -136,6 +138,34 @@ pub fn install(ctx: &Ctx<'_>, node: &Node) -> Result<(Item, Option<PathBuf>)> {
         wheel_path = Some(cached);
     }
     Ok((item, wheel_path))
+}
+
+/// The collection's Python requirements plus those of the extras asked
+/// for (`.[test]`). A missing extra is an error, since the user named it.
+fn python_requirements(node: &Node) -> Result<pyreqs::PythonRequirements> {
+    let archive = &node.fetched.archive;
+    let mut python = pyreqs::extract(archive);
+    for extra in &node.fetched.extras {
+        let found = pyreqs::extra(archive, extra).with_context(|| {
+            format!(
+                "{}: no {extra}-requirements.txt, requirements-{extra}.txt or \
+                 [project.optional-dependencies] {extra} for [{extra}]",
+                archive.fqcn()
+            )
+        })?;
+        python.warnings.extend(found.warnings);
+        for r in found.requires {
+            if !python.requires.contains(&r) {
+                python.requires.push(r);
+            }
+        }
+        let src = found.source.unwrap_or_default();
+        python.source = Some(match python.source.take() {
+            Some(s) => format!("{s}, {src}"),
+            None => src,
+        });
+    }
+    Ok(python)
 }
 
 /// Link a local checkout into `-p` and/or build its editable wheel.
@@ -178,7 +208,7 @@ fn install_editable(ctx: &Ctx<'_>, node: &Node, dir: &Path) -> Result<(Item, Opt
         item.name
     ));
     let entry = local::path_entry(dir, &info.namespace, &info.name, venv)?;
-    let python = pyreqs::extract(archive);
+    let python = python_requirements(node)?;
     item.warnings.extend(python.warnings.iter().cloned());
     let source = wheel::Source {
         reference: node.fetched.reference.clone(),

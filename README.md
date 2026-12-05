@@ -100,7 +100,7 @@ script.
 | `apkg publish [--path DIR] [--registry R] [--tag TAG] [--dry-run] [--insecure] [...build flags]` | Runs `build`, then pushes with portal annotations. EEs also get the catalog attached. Removes `.apkg-out/` afterwards unless `--keep-build-dir`. `--dry-run` builds and shows what would be pushed. |
 | `apkg index [--path DIR] [--tag TAG] --platform P[,P...] [--registry R] [--dry-run]` | Joins EE images already published per platform (`publish --platform P --no-index`) into one image index under `TAG`. See [Multi-architecture EEs](#multi-architecture-ees). |
 | `apkg inspect <image \| tarball> [--pull]` | Prints `catalog.json` for a local EE image or a collection `.tar.gz`. |
-| `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [-p DIR] [--wheel-dir DIR] [-s SERVER] [--no-deps] [--registry R] [--force] [--dry-run]` | Installs collections from Galaxy, Automation Hub or the registry, and EEs. See [Installing](#installing). |
+| `apkg install [TARGET...] [-r FILE] [-e DIR] [--venv DIR] [--python V] [--ansible-core SPEC] [--with PKG] [--seed] [-p DIR] [--wheel-dir DIR] [-s SERVER] [--no-deps] [--force] [--dry-run]` | Installs collections from Galaxy, Automation Hub or the registry, and EEs. See [Installing](#installing). |
 | `apkg self-update [--check] [--version V] [--force]` | Replaces this binary with the newest (or given) GitHub release, after checking its `.sha256` and running it once. |
 | `apkg doctor [--registry R] [--toolchain-image IMG] [--platform P]` | Checks podman, rootless/subuid setup, toolchain image, host tools, QEMU emulation for non-native platforms, registry credentials and reachability. Exits non-zero on a failure. |
 
@@ -168,8 +168,16 @@ uv pip install ./wheels/*.whl
 apkg install -r requirements.yml
 
 # Your own checkout, editable: linked, not copied, so edits apply at once;
-# its dependencies come from the registry
-apkg install -e ~/src/my_ns.my_col --venv .venv
+# its dependencies come from your sources. With no venv active, ./.venv is
+# created. [test] adds test-requirements.txt.
+apkg install -e '.[test]'
+
+# A dev environment like ade's: Python 3.12, ansible-core devel,
+# ansible-dev-tools, all resolved in one uv call
+apkg install -e . --python 3.12 --ansible-core devel --seed
+
+# Your checkout copied like a release (git-tracked files)
+apkg install . --venv .venv
 
 # Full references need no configured registry; EEs go to podman pull
 apkg install quay.io/me/collections/cisco/ios:11.7.1 -p ./collections
@@ -184,7 +192,8 @@ apkg install ee:apkg-ee-test:0.1.0
 | `ee:name[:tag]` | EE image, pulled with podman |
 | `host/repo[:tag\|@digest]` | Any reference; apkg checks whether it is a collection or an image |
 | `-r requirements.yml` | Every entry under `collections:` (name, `version`, `source`, `type: galaxy\|oci\|file\|url`); `roles:` are skipped with a warning |
-| `-e DIR` | A local checkout with `galaxy.yml`, installed editable |
+| `-e DIR[extras]` | A local checkout with `galaxy.yml`, installed editable; `[test]` also installs `test-requirements.txt` |
+| `.`, `./dir[extras]`, `/abs/dir` | A local checkout, copied (`git ls-files`); `type: dir` in requirements.yml |
 | `path/ns-name-1.0.0.tar.gz`, `https://.../x.tar.gz` | A collection tarball (`type: file\|url` in requirements.yml) |
 
 - Downloads are verified against their digest and cached in
@@ -211,6 +220,18 @@ apkg install ee:apkg-ee-test:0.1.0
 - `--venv` hands every wheel to one `uv pip install` (or the venv's pip
   when uv is not installed), so the Python requirements of all collections
   are resolved together. Design: [docs/install.md](docs/install.md).
+- **Environment.** ansible-core goes into the venv too: the newest the
+  collections allow, or `--ansible-core` (`2.19.4`, `2.19` for the newest
+  patch, `'>=2.17'`, a branch or tag such as `devel` or `stable-2.18`, a
+  URL, or `none`). `--with PKG` (repeatable) and `--seed`
+  (ansible-dev-tools) join the same resolution. A new venv uses `--python`
+  (a version uv downloads if needed, or an interpreter) and
+  `--system-site-packages`; an existing one must match `--python`.
+  `--installer uv|pip` overrides the choice.
+- **System packages.** Collections' `bindep.txt` (or `dependencies.system`
+  in `meta/execution-environment.yml`) is checked with `uv tool run bindep`
+  after installing; missing packages are a warning.
+  `--no-system-check` skips it.
 
 ## Toolchain runtime
 

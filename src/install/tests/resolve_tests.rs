@@ -59,6 +59,8 @@ pub(super) fn fetched(fqcn: &str, version: &str, deps: &[(&str, &str)]) -> Fetch
         digest: format!("sha256:{fqcn}-{version}"),
         layer_digest: format!("sha256:layer-{fqcn}-{version}"),
         archive: Archive::from_bytes(&bytes).unwrap(),
+        mutable: false,
+        extras: Vec::new(),
     }
 }
 

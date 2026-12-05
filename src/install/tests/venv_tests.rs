@@ -27,24 +27,24 @@ fn install_commands() {
     let reinstall = ["ansible-collection-a".to_owned()];
 
     assert_eq!(
-        venv::install_command(&uv, py, &wheels, &[]).display(),
+        venv::install_command(&uv, py, &wheels, &[], &[]).display(),
         "/usr/bin/uv pip install --python /v/bin/python /c/a.whl /c/b.whl"
     );
     assert_eq!(
-        venv::install_command(&uv, py, &wheels[..1], &reinstall).display(),
+        venv::install_command(&uv, py, &wheels[..1], &reinstall, &[]).display(),
         "/usr/bin/uv pip install --python /v/bin/python \
          --reinstall-package ansible-collection-a /c/a.whl"
     );
     assert_eq!(
-        venv::install_command(&Installer::Pip, py, &wheels[..1], &[]).display(),
+        venv::install_command(&Installer::Pip, py, &wheels[..1], &[], &[]).display(),
         "/v/bin/python -m pip install /c/a.whl"
     );
     assert_eq!(
-        venv::install_command(&Installer::Pip, py, &wheels[..1], &reinstall).display(),
+        venv::install_command(&Installer::Pip, py, &wheels[..1], &reinstall, &[]).display(),
         "/v/bin/python -m pip install --force-reinstall /c/a.whl"
     );
     assert_eq!(
-        venv::create_command(&uv, Path::new("/v")).display(),
+        venv::create_command(&uv, Path::new("/v"), &venv::Create::default()).display(),
         "/usr/bin/uv venv --quiet /v"
     );
     assert_eq!(uv.name(), "uv");
@@ -55,14 +55,14 @@ fn install_commands() {
 fn prepare_checks_the_venv() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nope");
-    let err = venv::prepare(&Installer::Pip, &missing, false)
+    let err = venv::prepare(&Installer::Pip, &missing, false, &venv::Create::default())
         .unwrap_err()
         .to_string();
     assert!(err.contains("does not exist"), "{err}");
 
     let plain = dir.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
-    let err = venv::prepare(&Installer::Pip, &plain, true)
+    let err = venv::prepare(&Installer::Pip, &plain, true, &venv::Create::default())
         .unwrap_err()
         .to_string();
     assert!(err.contains("is not a virtualenv"), "{err}");
@@ -71,5 +71,8 @@ fn prepare_checks_the_venv() {
     let py = venv::python(&ok);
     std::fs::create_dir_all(py.parent().unwrap()).unwrap();
     std::fs::write(&py, "").unwrap();
-    assert_eq!(venv::prepare(&Installer::Pip, &ok, false).unwrap(), py);
+    assert_eq!(
+        venv::prepare(&Installer::Pip, &ok, false, &venv::Create::default()).unwrap(),
+        py
+    );
 }

@@ -81,6 +81,10 @@ testable without Podman or a registry.
 | 36 | Interactive runs offer an update (daily check, 2 s timeout, Y/n, then re-run on the new binary); never in CI, with `--json`, on non-terminals or with `APKG_NO_UPDATE_CHECK` | Users stay current without remembering `self-update`; scripts and pipelines never block on a prompt or a slow network. Declining snoozes that version a day so it does not nag. (Replaces the earlier "no automatic check".) |
 | 37 | Galaxy sources via a built-in v3 client, not ansible-galaxy | No ansible-core needed to install; same digest check and cache as OCI; reads ansible.cfg so existing Automation Hub setups work. |
 | 38 | First source that has a collection decides its version; `namespaces` pins | ansible-galaxy picks the highest across servers, which lets a public server shadow a private name. |
+| 39 | ansible-core is always part of the venv install (bare `ansible-core` unless `--ansible-core`) | A venv of collections without ansible-core is useless; a bare requirement keeps an existing version and lets `requires_ansible` bound it. Branches come from GitHub archives, as in ade. |
+| 40 | `--with`/`--seed`/extras join the one uv call; extras are wheel `Requires-Dist` | One resolution for everything, so conflicts surface at once. Checkouts are always reinstalled, so extras recorded in metadata never go stale. |
+| 41 | `./.venv` is created by default only for local checkouts | Matches ade for development work, without surprising someone who runs `apkg install cisco.ios` in an arbitrary directory. |
+| 42 | bindep check is a warning via `uv tool run bindep` | apkg cannot install system packages and they may matter only to some modules; uv fetches bindep on demand, so no extra install. |
 
 ## Dependencies
 

@@ -149,9 +149,10 @@ pub struct InstallArgs {
     #[arg(short = 'r', long = "requirements-file", value_name = "FILE")]
     pub requirements: Vec<PathBuf>,
     /// Install a local collection checkout (a directory with galaxy.yml)
-    /// in editable mode: linked, not copied. Repeatable.
+    /// in editable mode: linked, not copied. `DIR[test]` also installs the
+    /// `test` extra (test-requirements.txt). Repeatable.
     #[arg(short = 'e', long = "editable", value_name = "DIR")]
-    pub editable: Vec<PathBuf>,
+    pub editable: Vec<String>,
     /// Unpack collections into DIR/ansible_collections/<ns>/<name>.
     #[arg(short = 'p', long = "collections-path", value_name = "DIR")]
     pub collections_path: Option<PathBuf>,
@@ -160,9 +161,35 @@ pub struct InstallArgs {
     pub wheel_dir: Option<PathBuf>,
     /// Install collections and their Python requirements into this
     /// virtualenv (created if missing). Without -p, --wheel-dir or --venv:
-    /// $VIRTUAL_ENV, else ./.venv if it exists.
+    /// $VIRTUAL_ENV, else ./.venv (created for a local checkout).
     #[arg(long, value_name = "DIR")]
     pub venv: Option<PathBuf>,
+    /// Python for a new virtualenv: a version (3.12; uv downloads it if
+    /// needed) or an interpreter. An existing venv must match the version.
+    #[arg(long, value_name = "VERSION|PATH")]
+    pub python: Option<String>,
+    /// ansible-core to install: a version (2.19.4), a minor release (2.19,
+    /// newest patch), a range ('>=2.17'), a branch or tag (devel,
+    /// stable-2.18), a URL, or none. Default: newest allowed by the
+    /// collections.
+    #[arg(long, value_name = "SPEC")]
+    pub ansible_core: Option<String>,
+    /// Also install this Python package, in the same resolution.
+    /// Repeatable.
+    #[arg(long = "with", value_name = "REQUIREMENT")]
+    pub with: Vec<String>,
+    /// Also install ansible-dev-tools (same as --with ansible-dev-tools).
+    #[arg(long)]
+    pub seed: bool,
+    /// Give a new virtualenv access to the system site-packages.
+    #[arg(long)]
+    pub system_site_packages: bool,
+    /// Tool that installs into the virtualenv.
+    #[arg(long, value_enum, default_value_t)]
+    pub installer: crate::install::venv::InstallerChoice,
+    /// Do not check the system packages (bindep) collections declare.
+    #[arg(long)]
+    pub no_system_check: bool,
     /// Look collections up only in this source: a Galaxy server URL, or the
     /// name of an ansible.cfg server or [[source]] entry.
     #[arg(short = 's', long, value_name = "NAME|URL")]

@@ -10,8 +10,10 @@ flow, ansible-dev-tools (bundles ade) and the pytest-ansible docs.
 **Viable; not yet a drop-in replacement.** Since v0.9.0 apkg covers ade's
 core loop (venv + collections + one Python resolution + editable) for
 collections on Galaxy, Automation Hub and OCI registries, with the same
-`ansible.cfg` servers and tokens. ade's environment flags and management
-subcommands are still missing; Milestones 6–9 below close that.
+`ansible.cfg` servers and tokens, and since v0.10.0 ade's environment
+flags (Python, ansible-core version or branch, ansible-dev-tools, extras,
+copied checkouts, bindep). Isolation checks, the management subcommands and
+the `ade` command-line contract remain: Milestones 7–9.
 
 ## Feature comparison
 
@@ -19,16 +21,16 @@ subcommands are still missing; Milestones 6–9 below close that.
 |---|---|---|
 | Collections from Galaxy / Automation Hub (via `ansible-galaxy`, honors `ansible.cfg` servers and tokens) | Done in M5 (v0.9.0): native v3 client, same `ansible.cfg` servers and tokens | — |
 | git / URL / tarball sources in `requirements.yml` | Tarball files and URLs done (M5); git rejected | later (git) |
-| `--venv` (default `.venv`, created) | `--venv`; else `$VIRTUAL_ENV`, else `.venv` only if it exists | Small: M6 makes `.venv` the default when `-e` is used |
-| `-p/--python` interpreter | None (`uv venv` default) | M6. Flag clash: apkg `-p` is ansible-galaxy's `--collections-path` |
-| `--acv` ansible-core version, branch or URL (`devel`, `stable-2.16`) | ansible-core only via `requires_ansible`; none if absent | M6 |
-| `--seed` ansible-dev-tools (default on), `--adtv` | None | M6 (opt-in) |
-| `-e '.[test]'` → `test-requirements.txt` | Not supported | M6 |
+| `--venv` (default `.venv`, created) | `--venv`; else `$VIRTUAL_ENV`, else `./.venv` (created for local checkouts) | Done (M6). Registry/Galaxy targets still need a destination |
+| `-p/--python` interpreter | `--python` version or interpreter; checked against an existing venv | Done (M6). Flag clash: apkg `-p` is `--collections-path`; the M9 shim maps it |
+| `--acv` ansible-core version, branch or URL (`devel`, `stable-2.16`) | `--ansible-core` (also `2.19`, ranges, `none`); ansible-core always installed | Done (M6) |
+| `--seed` ansible-dev-tools (default on), `--adtv` | `--seed` (opt-in); `--with 'ansible-dev-tools==X'` for a version | Done (M6). On by default in the M9 shim |
+| `-e '.[test]'` → `test-requirements.txt` | Same lookup, plus `pyproject.toml` optional-dependencies; several extras allowed | Done (M6) |
 | Python deps via ansible-builder introspect | `requirements.txt`, `meta/execution-environment.yml`, `pyproject.toml` | Parity in practice |
-| bindep system-package check | None | M6 (`uvx bindep -b`, warning) |
+| bindep system-package check | `uv tool run bindep -b`, warning; `--no-system-check` | Done (M6) |
 | Isolation `cfg` / `restrictive` / `none` | None | M7 |
-| Local non-editable install (copies git-tracked files) | `-e` only | M6 |
-| `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | None | M6 (small) |
+| Local non-editable install (copies git-tracked files) | `./dir` and `type: dir` (`git ls-files`, plus new untracked files) | Done (M6) |
+| `--cpi` source-requirements.yml, `--ssp`, `--uv/--no-uv` | `--system-site-packages`, `--installer uv\|pip`; `--cpi` ≈ `-r FILE` | Done (M6); `--cpi` mapped in the M9 shim |
 | `list`, `inspect`, `tree`, `check`, `uninstall` | None | M8. Easier for apkg: its wheels are real pip distributions, so uninstall/list/check are `uv pip` operations |
 | `ade` CLI contract used by tox-ansible, vscode-ansible | None | M9 |
 | Distribution: PyPI (`uv tool install`), in ansible-dev-tools and the dev-tools image | GitHub release binaries, `self-update` | M9 (PyPI wheel via maturin `bindings = "bin"`) |
@@ -50,7 +52,7 @@ can be read from `ansible.cfg` `[galaxy] server_list` + tokens so existing
 Automation Hub setups work. Signature verification (`--signature`) after.
 Tarball URLs in `requirements.yml` in the same milestone.
 
-**M6 — Environment flags.** `--python`, `--ansible-core VERSION|BRANCH|URL`
+**M6 — Environment flags. Done in v0.10.0.** `--python`, `--ansible-core VERSION|BRANCH|URL`
 (always install ansible-core; default from `requires_ansible`), `--seed`
 (off by default; on in the ade shim), `.[test]` extras, local
 non-editable path installs, `--system-site-packages`, `--installer

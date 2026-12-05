@@ -1,6 +1,6 @@
 //! What `apkg install` was asked to install.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use super::version::VersionSpec;
 
@@ -38,8 +38,17 @@ pub enum Target {
         repo: String,
         tag: RefTag,
     },
-    /// `-e DIR`: a local collection checkout, installed editable.
-    Editable(std::path::PathBuf),
+    /// `-e DIR[extras]`: a local collection checkout, installed editable.
+    Editable {
+        dir: std::path::PathBuf,
+        extras: Vec<String>,
+    },
+    /// `DIR[extras]` (`.`, `./x`, `/abs`, or an existing directory): a
+    /// local collection checkout, copied like a released collection.
+    Dir {
+        dir: std::path::PathBuf,
+        extras: Vec<String>,
+    },
     /// `ns.name[:spec]` from one source only (`source:` in requirements.yml).
     FromSource {
         source: String,
@@ -72,6 +81,10 @@ impl Target {
         if raw.ends_with(".tar.gz") {
             return Ok(Self::Tarball(raw.into()));
         }
+        if looks_like_dir(raw) {
+            let (dir, extras) = split_extras(raw)?;
+            return Ok(Self::Dir { dir, extras });
+        }
         if raw.contains('/') {
             return parse_reference(raw);
         }
@@ -96,7 +109,8 @@ impl Target {
                 RefTag::Tag(t) => format!("{host}/{repo}:{t}"),
                 RefTag::Digest(d) => format!("{host}/{repo}@{d}"),
             },
-            Self::Editable(dir) => format!("-e {}", dir.display()),
+            Self::Editable { dir, extras } => format!("-e {}", with_extras(dir, extras)),
+            Self::Dir { dir, extras } => with_extras(dir, extras),
             Self::FromSource {
                 source,
                 namespace,
@@ -109,6 +123,73 @@ impl Target {
             Self::Url(u) => u.clone(),
             Self::Tarball(p) => p.display().to_string(),
         }
+    }
+}
+
+impl Target {
+    /// A local checkout, editable or copied.
+    pub fn is_local_dir(&self) -> bool {
+        matches!(self, Self::Editable { .. } | Self::Dir { .. })
+    }
+
+    /// `-e DIR[extras]`.
+    pub fn editable(raw: &str) -> Result<Self> {
+        let (dir, extras) = split_extras(raw.trim())?;
+        Ok(Self::Editable { dir, extras })
+    }
+}
+
+/// A local directory rather than a registry reference: `.`, `..`, a path
+/// starting with `./`, `../`, `/` or `~/`, or an existing directory.
+fn looks_like_dir(raw: &str) -> bool {
+    let path = raw.split_once('[').map_or(raw, |(p, _)| p);
+    path == "."
+        || path == ".."
+        || ["./", "../", "/", "~/"].iter().any(|p| path.starts_with(p))
+        || std::path::Path::new(path).is_dir()
+}
+
+/// `DIR[a,b]` → (`DIR`, [`a`, `b`]). `~/` is expanded.
+fn split_extras(raw: &str) -> Result<(std::path::PathBuf, Vec<String>)> {
+    let (path, extras) = match raw.split_once('[') {
+        Some((p, rest)) => {
+            let inner = rest
+                .strip_suffix(']')
+                .with_context(|| format!("'{raw}': expected DIR[extra,...]"))?;
+            let extras: Vec<String> = inner
+                .split(',')
+                .map(|e| e.trim().to_owned())
+                .filter(|e| !e.is_empty())
+                .collect();
+            let valid = |e: &String| {
+                e.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            };
+            if extras.is_empty() || !extras.iter().all(valid) {
+                bail!("'{raw}': extras must be names like [test] or [test,lint]");
+            }
+            (p, extras)
+        }
+        None => (raw, Vec::new()),
+    };
+    if path.is_empty() {
+        bail!("'{raw}': empty directory");
+    }
+    let dir = match path.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .context("HOME is not set; cannot expand ~/")?
+            .join(rest),
+        None => path.into(),
+    };
+    Ok((dir, extras))
+}
+
+fn with_extras(dir: &std::path::Path, extras: &[String]) -> String {
+    if extras.is_empty() {
+        dir.display().to_string()
+    } else {
+        format!("{}[{}]", dir.display(), extras.join(","))
     }
 }
 
