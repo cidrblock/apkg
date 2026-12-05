@@ -28,6 +28,10 @@ src/
 ├── auth.rs           Podman/Docker auth files and credential helpers
 ├── oci.rs            manifests, digests, referrer fallback index (pure)
 │   └── client.rs     network calls via oci-client
+├── install.rs        `apkg install` (see docs/install.md)
+├── isolation.rs      ansible-core's collections path, shadow checks
+├── inventory.rs      what is installed in a venv / -p dir, read from disk
+├── manage.rs         list, tree, check, uninstall over the inventory
 ├── doctor.rs         preflight checks
 └── report.rs         human and JSON result output
 scripts/introspect.py embedded with include_str!

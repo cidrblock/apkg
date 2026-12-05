@@ -148,15 +148,16 @@ pub async fn install(
         } else {
             &ansible
         };
-        let mut installed: std::collections::HashMap<String, String> = match d {
-            crate::isolation::Dest::Venv(v) => crate::isolation::venv_collections(v),
+        // Everything at the destination, editable wheels included.
+        let location = match d {
+            crate::isolation::Dest::Venv(v) => crate::inventory::Location::Venv(v.to_path_buf()),
             crate::isolation::Dest::CollectionsPath(p) => {
-                crate::isolation::collections_in(&p.join("ansible_collections"))
+                crate::inventory::Location::CollectionsPath(p.to_path_buf())
             }
-        }
-        .into_iter()
-        .filter_map(|f| Some((f.fqcn, f.version?)))
-        .collect();
+        };
+        let mut installed = crate::inventory::Inventory::scan(location)
+            .map(|inv| inv.versions())
+            .unwrap_or_default();
         for n in &resolution.nodes {
             installed.insert(n.fqcn(), n.version.to_string());
         }

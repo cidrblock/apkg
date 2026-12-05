@@ -18,6 +18,37 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                 print!("{report}");
             }
         }
+        Command::List(args) => {
+            let inv = scan(&args)?;
+            let report = crate::manage::list::report(
+                &inv,
+                crate::manage::shadows(&inv, &std::env::current_dir()?),
+            );
+            emit(&report, json)?;
+        }
+        Command::Tree(args) => {
+            let inv = scan(&args.location)?;
+            emit(&crate::manage::tree::report(&inv, &args.collections)?, json)?;
+        }
+        Command::Check(args) => {
+            let report = check(&args)?;
+            emit(&report, json)?;
+            if report.failed() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Uninstall(args) => {
+            let inv = scan(&args.location)?;
+            let installer = crate::install::venv::Installer::select(args.installer)?;
+            let report = crate::manage::uninstall::run(
+                &inv,
+                &args.collections,
+                args.force,
+                args.dry_run,
+                &installer,
+            )?;
+            emit(&report, json)?;
+        }
         Command::SelfUpdate(args) => {
             let report = self_update(&args)?;
             if json {
@@ -39,6 +70,61 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Print a report as JSON or with its `Display`.
+fn emit<T: serde::Serialize + std::fmt::Display>(report: &T, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+fn scan(args: &LocationArgs) -> Result<crate::inventory::Inventory> {
+    let location = crate::manage::location(
+        args.venv.as_deref(),
+        args.collections_path.as_deref(),
+        std::env::var("VIRTUAL_ENV").ok().as_deref(),
+        &std::env::current_dir()?,
+    )?;
+    crate::inventory::Inventory::scan(location)
+}
+
+fn check(args: &CheckArgs) -> Result<crate::manage::check::CheckReport> {
+    use crate::manage::check;
+    let inv = scan(&args.location)?;
+    let shadows = crate::manage::shadows(&inv, &std::env::current_dir()?);
+    let mut report = check::collections(&inv, &shadows);
+    for s in shadows {
+        report.warnings.push(format!(
+            "{} is shadowed: ansible-core uses {} {} instead",
+            s.fqcn,
+            s.path.display(),
+            s.version.as_deref().unwrap_or("")
+        ));
+    }
+    if let (crate::inventory::Location::Venv(venv), false) = (&inv.location, args.no_python) {
+        let installer = crate::install::venv::Installer::select(args.installer)?;
+        let cmd = check::python_command(&installer, &crate::install::venv::python(venv));
+        match cmd.probe() {
+            Some((true, _)) => {}
+            Some((false, out)) => {
+                for line in check::python_problems(&out) {
+                    report.problems.push(check::Problem {
+                        collection: None,
+                        message: line,
+                    });
+                }
+            }
+            None => report.warnings.push(format!(
+                "could not run {}; Python requirements not checked",
+                cmd.short_name()
+            )),
+        }
+    }
+    Ok(report)
 }
 
 fn print_report(report: &Report, json: bool) -> Result<()> {
