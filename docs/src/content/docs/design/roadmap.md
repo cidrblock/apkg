@@ -15,6 +15,26 @@ for two build steps. The long-term plan is for apkg to do that work itself.
 Because users only ever run `apkg`, each change happens inside apkg and
 nothing changes for them: same commands, same input files, same output.
 
+## Every Ansible content type
+
+Collections and execution environments are the first two content types.
+apkg is meant to be the single tool for packaging and distributing every
+kind of Ansible content, including:
+
+- **AI skills and AI plugins** for Ansible;
+- **automation orchestrator flows**, once their format and runtime are
+  settled;
+- whatever Ansible content types come later.
+
+The commands stay the same for every type: `apkg build`, `apkg publish`,
+`apkg install`. Each type is one descriptor and one implementation inside
+apkg ([content types](/apkg/design/content-types/)), so a new type does
+not change the command line. New types are OCI-first, since Galaxy serves
+only collections and roles, and each carries a catalog record so
+Automation Portal can index every type the same way. Where an ecosystem
+already has a packaging format, apkg uses it instead of inventing one, and
+types that run code or take actions are signed.
+
 ## Built on Python ecosystem tooling
 
 Part of the transition is moving Ansible content onto the standard Python
@@ -118,7 +138,15 @@ podman (or buildah).
 - **Result.** EEs no longer need ansible-builder or the toolchain
   container to build; podman or buildah stays.
 
-### 4. Only standard tooling
+### 4. New content types
+
+On the content-type foundation (one descriptor and implementation per
+type, already in place for EEs and collections), add AI skills and AI
+plugins, then automation orchestrator flows once their format is settled.
+Each gets OCI media types and a registry path, a catalog record, signing,
+and an install location. This phase can run alongside 2 and 3.
+
+### 5. Only standard tooling
 
 With phases 2 and 3 done, building, publishing and installing need only
 apkg, the standard Python toolchain (uv or pip, for virtualenvs) and

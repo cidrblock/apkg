@@ -78,6 +78,7 @@ export default defineConfig({
                     items: [
                         { slug: 'design/architecture' },
                         { slug: 'design/install' },
+                        { slug: 'design/content-types' },
                         { slug: 'design/roadmap' },
                         { slug: 'development/contributing' },
                     ],
