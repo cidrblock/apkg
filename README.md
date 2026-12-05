@@ -30,7 +30,7 @@ Update a release binary in place:
 ```sh
 apkg self-update            # latest release, if newer
 apkg self-update --check    # only report
-apkg self-update --version 0.6.0   # a specific version (may be older)
+apkg self-update --version 0.7.0   # a specific version (may be older)
 ```
 
 It downloads the archive for this platform, checks it against the release's
@@ -51,10 +51,10 @@ Try it end to end with the example EE in
 
 ```sh
 # 1. Install apkg (Linux x86_64 shown; other builds are on the releases page)
-wget https://github.com/cidrblock/apkg/releases/download/v0.6.0/apkg-0.6.0-x86_64-unknown-linux-musl.tar.gz
-tar xzf apkg-0.6.0-x86_64-unknown-linux-musl.tar.gz
-chmod +x apkg-0.6.0-x86_64-unknown-linux-musl/apkg
-sudo mv apkg-0.6.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+wget https://github.com/cidrblock/apkg/releases/download/v0.7.0/apkg-0.7.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.7.0-x86_64-unknown-linux-musl.tar.gz
+chmod +x apkg-0.7.0-x86_64-unknown-linux-musl/apkg
+sudo mv apkg-0.7.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
 
 # 2. Get an EE definition
 git clone https://github.com/cidrblock/apkg-ee-test
