@@ -30,11 +30,11 @@ Update a release binary in place:
 ```sh
 apkg self-update            # latest release, if newer
 apkg self-update --check    # only report
-apkg self-update --version 0.11.0   # a specific version (may be older)
+apkg self-update --version 0.12.0   # a specific version (may be older)
 ```
 
 When run on a terminal, apkg also checks for a newer release (at most once a
-day, 2-second timeout) and asks `apkg 0.11.0 is available (you have 0.11.0).
+day, 2-second timeout) and asks `apkg 0.12.0 is available (you have 0.12.0).
 Update now? [Y/n]`. Yes updates, then runs your command on the new version;
 no skips that version for a day. It never asks in CI, with `--json`, or when
 stdin/stderr is not a terminal; `APKG_NO_UPDATE_CHECK=1` turns it off.
@@ -57,10 +57,10 @@ Try it end to end with the example EE in
 
 ```sh
 # 1. Install apkg (Linux x86_64 shown; other builds are on the releases page)
-wget https://github.com/cidrblock/apkg/releases/download/v0.11.0/apkg-0.11.0-x86_64-unknown-linux-musl.tar.gz
-tar xzf apkg-0.11.0-x86_64-unknown-linux-musl.tar.gz
-chmod +x apkg-0.11.0-x86_64-unknown-linux-musl/apkg
-sudo mv apkg-0.11.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
+wget https://github.com/cidrblock/apkg/releases/download/v0.12.0/apkg-0.12.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf apkg-0.12.0-x86_64-unknown-linux-musl.tar.gz
+chmod +x apkg-0.12.0-x86_64-unknown-linux-musl/apkg
+sudo mv apkg-0.12.0-x86_64-unknown-linux-musl/apkg /usr/local/bin/
 
 # 2. Get an EE definition
 git clone https://github.com/cidrblock/apkg-ee-test
