@@ -7,6 +7,32 @@ use super::ini::Ini;
 use super::{Auth, Server};
 
 #[test]
+fn select_publish_server() {
+    let i = inputs(
+        "[galaxy]\nserver_list = hub, galaxy\n[galaxy_server.hub]\nurl = https://hub/\ntoken = t\n\
+         [galaxy_server.galaxy]\nurl = https://galaxy.ansible.com/\n",
+        &[],
+        None,
+    );
+    let s = ansible_cfg::select(&i, "hub").unwrap();
+    assert_eq!(
+        (s.name.as_str(), s.auth.clone()),
+        ("hub", Auth::Token("t".into()))
+    );
+    let s = ansible_cfg::select(&i, "https://hub").unwrap();
+    assert_eq!(s.name, "hub");
+    let s = ansible_cfg::select(&i, "https://other.example/api/").unwrap();
+    assert_eq!(s.url, "https://other.example/api/");
+    assert_eq!(s.auth, Auth::None);
+    let e = ansible_cfg::select(&i, "nope").unwrap_err().to_string();
+    assert!(e.contains("configured: hub, galaxy"), "{e}");
+
+    // No server list: the default server is `galaxy`.
+    let s = ansible_cfg::select(&inputs("", &[], None), "galaxy").unwrap();
+    assert_eq!(s.url, ansible_cfg::DEFAULT_SERVER);
+}
+
+#[test]
 fn ini_syntax() {
     let ini = Ini::parse(
         "# comment\n; other\n[galaxy]\nServer_List = a,\n  b\nserver: https://x\n\n[galaxy_server.a]\nurl=https://a/\nempty\n",

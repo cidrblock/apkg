@@ -97,6 +97,9 @@ testable without Podman or a registry.
 | 43 | Isolation default is `warn`, not ade's `cfg` | Writing `ansible.cfg` into a user's repo by default is intrusive; the warning names the exact copies that win, and `--isolation cfg` (or `APKG_ISOLATION=cfg`) opts in. The ade shim (M9) will default to `cfg` |
 | 44 | `--isolation cfg` creates `./ansible.cfg` from a copy of the config in effect instead of editing `~/.ansible.cfg` | ansible-core reads one config file: an empty new file would drop the user's Galaxy servers in that directory, and editing the home file changes every workspace |
 | 45 | Shadow check reports only installed collections found earlier on the path; `restrictive` fails on any collection there | Warnings stay actionable; `restrictive` keeps ade's "nothing outside the venv" meaning |
+| 46 | Galaxy publishing via the built-in v3 client (`artifacts/collections/` upload, import task polled with backoff to 30 s), not `ansible-galaxy collection publish` | Same servers, credentials and TLS settings as install; import errors and warnings surface in apkg's output. `--server` takes an ansible.cfg name or a URL, like ansible-galaxy's `--server` |
+| 47 | `--server` alone publishes only to Galaxy; an explicit `--registry` adds the registry | A registry in `apkg.toml` should not cause a surprise push when someone asked for Galaxy; both in one command is explicit and builds once |
+| 48 | Users run only `apkg`; ansible-galaxy and ansible-builder are internal steps that can be replaced without interface changes | Lets apkg drop those dependencies later (see [Roadmap](/apkg/design/roadmap/)) with no change for users |
 
 ### ade compatibility and PyPI (M9)
 
@@ -136,7 +139,7 @@ testable without Podman or a registry.
 | console | Colors and terminal detection (indicatif's own dependency); honors `NO_COLOR`/`CLICOLOR` |
 | semver | Collection versions and ranges; the same rules ansible-galaxy applies |
 | zip | Writes wheels (deflate only; no other formats compiled in) |
-| reqwest | GitHub API and release downloads for `self-update`; already in the tree via oci-client, same rustls/ring TLS |
+| reqwest | GitHub API and release downloads for `self-update`, the Galaxy v3 client (`multipart` for uploads); already in the tree via oci-client, same rustls/ring TLS |
 | self-replace | Atomically replaces the running executable (mitsuhiko; also handles Windows) |
 
 ## Testing

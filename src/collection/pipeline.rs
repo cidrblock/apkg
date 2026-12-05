@@ -53,6 +53,66 @@ pub fn repository(cfg: &Config, namespace: &str, name: &str) -> Result<String> {
     )
 }
 
+/// Where and how to publish to a Galaxy server.
+pub struct GalaxyTarget {
+    pub server: crate::galaxy::Server,
+    /// Follow the import task to the end (the default).
+    pub wait: bool,
+    pub timeout: std::time::Duration,
+}
+
+/// Upload a built tarball to a Galaxy server (galaxy.ansible.com,
+/// Automation Hub, Galaxy NG) and, unless `wait` is off, follow the import
+/// until the server accepts or rejects it. Adds to `report`.
+pub async fn publish_galaxy(
+    tarball: &Tarball,
+    target: &GalaxyTarget,
+    dry_run: bool,
+    report: &mut Report,
+) -> Result<()> {
+    let fqcn = format!(
+        "{}.{} {}",
+        tarball.info.namespace, tarball.info.name, tarball.info.version
+    );
+    let where_ = format!(
+        "galaxy server '{}' ({})",
+        target.server.name, target.server.url
+    );
+    let digest = crate::oci::sha256_digest(&tarball.bytes);
+    if dry_run {
+        report.dry_run = true;
+        report
+            .commands
+            .push(format!("upload {} to {where_}", tarball.file_name()));
+        return Ok(());
+    }
+    let client = crate::galaxy::Client::new(target.server.clone())?;
+    let step = ui::step(format!("Uploading {fqcn} to {}", target.server.host()));
+    let task = client
+        .upload(&tarball.file_name(), tarball.bytes.clone())
+        .await?;
+    step.done();
+    if target.wait {
+        let step = ui::step(format!(
+            "Waiting for {} to import {fqcn}",
+            target.server.host()
+        ));
+        let warnings = client.wait_import(&task, target.timeout).await?;
+        step.done();
+        report.warnings.extend(warnings);
+    } else {
+        report
+            .warnings
+            .push(format!("not waiting for the import; follow it at {task}"));
+    }
+    report.published.push(Published::new(
+        "galaxy",
+        format!("{} {fqcn}", target.server.host()),
+        digest,
+    ));
+    Ok(())
+}
+
 /// Push a built tarball as an OCI artifact. With `dry_run`, describe the
 /// push without contacting the registry.
 pub async fn publish(

@@ -28,9 +28,11 @@ apkg inspect ./acme-demo-1.0.0.tar.gz       # ... or of a collection tarball
 
 ## publish
 
-Runs `build`, then pushes:
+Runs `build`, then pushes to the registry. Collections can also go to
+Galaxy, Automation Hub or Galaxy NG with `--server`; see
+[Publishing collections](/apkg/publishing/collections/).
 
-- **Collections** as an OCI artifact: the tarball, its `MANIFEST.json` as
+- **Collections** go to the registry as an OCI artifact: the tarball, its `MANIFEST.json` as
   config, the README as a second layer, and OCI plus
   `io.ansible.collection.*` annotations.
 - **EEs** as an OCI image, then the catalog per `[ee] catalog`: summary
