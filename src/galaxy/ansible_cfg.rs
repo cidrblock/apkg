@@ -172,6 +172,38 @@ pub fn servers(inputs: &Inputs) -> Result<Vec<Server>> {
         .collect()
 }
 
+/// The server to publish to: a name from `server_list` (or `galaxy` for
+/// the default server), or a URL, which uses the token file like
+/// `ansible-galaxy --server URL`.
+pub fn select(inputs: &Inputs, name_or_url: &str) -> Result<Server> {
+    let all = servers(inputs)?;
+    if let Some(s) = all.iter().find(|s| s.name == name_or_url) {
+        return Ok(s.clone());
+    }
+    if name_or_url.contains("://") {
+        if let Some(s) = all
+            .iter()
+            .find(|s| s.url.trim_end_matches('/') == name_or_url.trim_end_matches('/'))
+        {
+            return Ok(s.clone());
+        }
+        let first = all.first();
+        return Ok(Server {
+            name: name_or_url.into(),
+            url: name_or_url.into(),
+            auth: inputs.file_token().map_or(Auth::None, Auth::Token),
+            validate_certs: first.is_none_or(|s| s.validate_certs),
+            timeout: first.map_or(Duration::from_secs(DEFAULT_TIMEOUT), |s| s.timeout),
+        });
+    }
+    let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+    bail!(
+        "no galaxy server named '{name_or_url}' (configured: {}); add it to \
+         [galaxy] server_list in ansible.cfg, or pass a URL",
+        names.join(", ")
+    )
+}
+
 fn server(inputs: &Inputs, name: &str, validate: bool, timeout: u64) -> Result<Server> {
     let get = |k: &str| inputs.server_setting(name, k);
     let Some(url) = get("url") else {

@@ -168,6 +168,18 @@ pub struct PublishArgs {
     /// under `<tag>` (join them later with `apkg index`).
     #[arg(long)]
     pub no_index: bool,
+    /// Collections: publish to a Galaxy server (galaxy.ansible.com,
+    /// Automation Hub, Galaxy NG) instead of the registry. A server name
+    /// from ansible.cfg `[galaxy] server_list` (`galaxy` is the default
+    /// server), or a URL. Add --registry to publish to both.
+    #[arg(short, long, value_name = "NAME|URL")]
+    pub server: Option<String>,
+    /// With --server: upload without waiting for the import result.
+    #[arg(long, requires = "server")]
+    pub no_wait: bool,
+    /// With --server: seconds to wait for the import result.
+    #[arg(long, value_name = "SECS", default_value_t = 600)]
+    pub import_timeout: u64,
 }
 
 #[derive(Debug, Args)]

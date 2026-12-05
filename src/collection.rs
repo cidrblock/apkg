@@ -14,7 +14,7 @@ use crate::workspace;
 
 mod pipeline;
 mod stage;
-pub use pipeline::{build, publish, repository};
+pub use pipeline::{GalaxyTarget, build, publish, publish_galaxy, repository};
 pub use stage::stage;
 
 /// `collection_info` from a built tarball's `MANIFEST.json`.
@@ -127,7 +127,7 @@ impl Tarball {
         workspace::oci_tag(&self.info.version)
     }
 
-    fn file_name(&self) -> String {
+    pub fn file_name(&self) -> String {
         self.path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())

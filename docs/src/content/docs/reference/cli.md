@@ -141,6 +141,17 @@ Options:
       --no-index
           With platforms: push only the `<tag>-<arch>` images, not the index under `<tag>` (join them later with `apkg index`)
 
+  -s, --server <NAME|URL>
+          Collections: publish to a Galaxy server (galaxy.ansible.com, Automation Hub, Galaxy NG) instead of the registry. A server name from ansible.cfg `[galaxy] server_list` (`galaxy` is the default server), or a URL. Add --registry to publish to both
+
+      --no-wait
+          With --server: upload without waiting for the import result
+
+      --import-timeout <SECS>
+          With --server: seconds to wait for the import result
+          
+          [default: 600]
+
   -h, --help
           Print help (see a summary with '-h')
 ```

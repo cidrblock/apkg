@@ -4,18 +4,42 @@
 [![docs](https://img.shields.io/badge/docs-cidrblock.github.io%2Fapkg-14b8a6)](https://cidrblock.github.io/apkg/)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Build and publish **Ansible execution environments (EEs)** and
-**collections** to an OCI registry, with the metadata the Automation Portal
-needs, and **install collections** from Galaxy, Automation Hub or that
-registry. One static Rust binary.
+**One tool for packaging, distributing and developing Ansible content,
+upstream and on the platform.** apkg builds, publishes and installs
+collections and execution environments (EEs), on Galaxy and Automation Hub
+and in your OCI registry, and sets up the environment you develop in. One
+static Rust binary.
+
+- **Publish to either.** A collection goes to Galaxy or Automation Hub, to
+  your OCI registry with the metadata the Automation Portal reads, or to
+  both in one command. EEs go to the registry with a catalog of what is in
+  them.
+- **Install from either, with everything it needs.** `apkg install`
+  resolves a collection's collection dependencies across your registry and
+  the Galaxy and Automation Hub servers in `ansible.cfg`, checks every
+  download, and installs the collections, their Python packages and
+  ansible-core into a virtualenv in one step. Collections install as
+  standard Python wheels with uv or pip, so venvs, editable installs and
+  extras work the way Python developers expect.
+- **Develop in the same tool.** One command gives a collection checkout a
+  ready virtualenv: editable install, test requirements, the ansible-core
+  you choose. apkg also runs ansible-dev-environment's (ade) command line,
+  so tox-ansible and VS Code work unchanged.
+
+**Use `apkg` where you used `ansible-galaxy collection`,
+`ansible-builder` and `ade`.** apkg runs ansible-galaxy and ansible-builder
+for you where it needs them today. Your commands stay the same as apkg
+takes over more of that work itself
+([roadmap](https://cidrblock.github.io/apkg/design/roadmap/)).
 
 **Documentation: <https://cidrblock.github.io/apkg/>**
 
-```text
-execution-environment.yml ─► ansible-builder ─► podman build ─► introspect ─► push image + catalog
-galaxy.yml ───────────────► ansible-galaxy collection build ──────────────► push OCI artifact
-apkg install ─► registry / ansible.cfg Galaxy servers ─► resolve ─► verify ─► one uv install
-```
+| Instead of | Run |
+|---|---|
+| `ansible-galaxy collection build` + `publish` | `apkg publish --server galaxy` |
+| `ansible-galaxy collection install` | `apkg install` |
+| `ansible-builder build` + `podman push` | `apkg publish --registry REGISTRY` |
+| `ade install -e .` | `apkg install -e .` (or `apkg ade ...`) |
 
 ## Install
 
@@ -49,6 +73,23 @@ apkg publish --registry quay.io/YOUR_USER      # build, inspect, push image + ca
 [Quick start](https://cidrblock.github.io/apkg/getting-started/quick-start-ee/) ·
 [Multi-architecture EEs](https://cidrblock.github.io/apkg/publishing/multi-arch/) ·
 [Registry layout](https://cidrblock.github.io/apkg/reference/registry-layout/)
+
+## Publish a collection
+
+From a collection checkout (`galaxy.yml`), to Galaxy, Automation Hub or a
+private Galaxy NG server named in `ansible.cfg`, to your registry, or both:
+
+```sh
+apkg publish --server galaxy                       # galaxy.ansible.com (token from ansible.cfg or ~/.ansible/galaxy_token)
+apkg publish --server automation_hub               # any [galaxy_server.NAME] in ansible.cfg
+apkg publish --registry quay.io/YOUR_USER                 # OCI artifact for the Automation Portal
+apkg publish --server galaxy --registry quay.io/YOUR_USER   # both
+```
+
+Then install it, with its collection and Python dependencies, from either
+place. [cidrblock/apkg-collection-test](https://github.com/cidrblock/apkg-collection-test)
+does the round trip in CI.
+[Publishing collections](https://cidrblock.github.io/apkg/publishing/collections/)
 
 ## Set up a collection dev environment
 
@@ -85,7 +126,7 @@ ln -s "$(command -v apkg)" ~/.local/bin/ade      # then plain `ade ...`
 
 | Command | |
 |---|---|
-| `build`, `publish`, `index`, `inspect` | Build and push EEs and collections; join per-platform EEs; read a catalog |
+| `build`, `publish`, `index`, `inspect` | Build EEs and collections; publish to a registry, Galaxy or Automation Hub; join per-platform EEs; read a catalog |
 | `install` | Collections from Galaxy, Automation Hub, a registry, tarballs or checkouts; EEs |
 | `list`, `tree`, `check`, `uninstall` | Manage installed collections |
 | `doctor` | Preflight checks |

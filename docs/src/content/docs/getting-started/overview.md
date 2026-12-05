@@ -3,22 +3,31 @@ title: Overview
 description: What apkg does, how it fits together, and what it needs.
 ---
 
-apkg is one static Rust binary for both ends of Ansible content in an OCI
-registry:
+apkg is one tool for packaging, distributing and developing Ansible
+content, upstream (Galaxy) and on the platform (Automation Hub and your OCI
+registry):
 
-- **Publishing.** Build an execution environment (EE) or a collection and
-  push it to an OCI registry with the metadata the Automation Portal needs
-  to discover it.
-- **Installing.** Install collections, with their collection and Python
-  dependencies, from Galaxy, Automation Hub or that registry, into a
-  virtualenv or a collections directory. Set up a collection development
-  environment the way ansible-dev-environment (ade) does, and run ade's
-  command line.
+- **Publishing.** Build a collection and publish it to Galaxy, Automation
+  Hub, a private Galaxy NG server or an OCI registry, or several at once.
+  Build an execution environment (EE) and push it to the registry with the
+  metadata the Automation Portal needs to discover it.
+- **Installing.** Install collections with every dependency they have,
+  collection and Python, from any of those places, into a virtualenv or a
+  collections directory. In a virtualenv, collections are standard Python
+  wheels installed with uv or pip alongside their Python packages.
+- **Developing.** Set up a collection development environment the way
+  ansible-dev-environment (ade) does, and run ade's command line.
+
+Use `apkg` where you used `ansible-galaxy collection`, `ansible-builder`
+and `ade`. Where apkg needs ansible-galaxy or ansible-builder today it runs
+them for you, so your commands stay the same as it takes over that work
+([roadmap](/apkg/design/roadmap/)).
 
 ```text
 execution-environment.yml ─► ansible-builder create ─► podman build ─► introspect ─► push image
                                                                                      + catalog (annotations / referrer)
-galaxy.yml ───────────────► ansible-galaxy collection build ─────────────────────► push OCI artifact
+galaxy.yml ───────────────► ansible-galaxy collection build ─┬───────────────────► push OCI artifact
+                                                              └───────────────────► upload to Galaxy / Automation Hub
 
 apkg install ─► sources: registry, then ansible.cfg Galaxy / Automation Hub servers
              ─► resolve collection dependencies ─► verify and cache ─► one wheel per collection

@@ -1,9 +1,9 @@
 ---
 title: apkg
-description: Build, publish and install Ansible execution environments and collections. One static binary.
+description: One tool for packaging, distributing and developing Ansible content, upstream and on the platform.
 template: splash
 hero:
-  tagline: Build and publish Ansible execution environments and collections to an OCI registry, and install collections from Galaxy, Automation Hub or that registry. One static binary.
+  tagline: One tool for packaging, distributing and developing Ansible content. Publish to Galaxy, Automation Hub or your OCI registry, install from any of them with every collection and Python dependency, and set up your dev environment. One static binary.
   image:
     file: ../../assets/logo.svg
   actions:
@@ -19,26 +19,27 @@ hero:
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 <CardGrid>
+  <Card title="Upstream and platform" icon="random">
+    Publish a collection to Galaxy, Automation Hub or your OCI registry, or
+    to both in one command, and install from any of them. The same
+    `ansible.cfg` servers and tokens you already have.
+  </Card>
+  <Card title="Every dependency, one step" icon="download">
+    `apkg install` resolves collection dependencies across all your sources,
+    checks every download, and installs the collections, their Python
+    packages and ansible-core into a venv in one uv run.
+  </Card>
   <Card title="Publish EEs" icon="rocket">
     `apkg publish` builds an execution environment with ansible-builder and
     podman, inspects it, and pushes the image with a catalog (ansible-core,
     Python, collections, system packages) the Automation Portal can read.
-  </Card>
-  <Card title="Publish collections" icon="seti:archive">
-    Collections go to the registry as OCI artifacts with their
-    `MANIFEST.json`, README and portal annotations. No `oras` needed.
-  </Card>
-  <Card title="Install collections" icon="download">
-    `apkg install` reads your `ansible.cfg` servers and tokens, resolves
-    collection dependencies, checks every download against its checksum and
-    installs everything into a venv in a single uv run.
   </Card>
   <Card title="Dev environments" icon="laptop">
     Editable checkouts with `[test]` extras, the ansible-core version or
     branch you choose, ansible-dev-tools, and a warning when a stray copy in
     `~/.ansible/collections` would shadow the venv's.
   </Card>
-  <Card title="Runs as ade" icon="random">
+  <Card title="Runs as ade" icon="puzzle">
     apkg accepts ansible-dev-environment's command line, so tox-ansible and
     the VS Code extension work unchanged.
   </Card>
@@ -48,11 +49,27 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
   </Card>
 </CardGrid>
 
+## One tool moving forward
+
+Use `apkg` where you used `ansible-galaxy collection`, `ansible-builder`
+and `ade`. apkg runs ansible-galaxy and ansible-builder for you where it
+needs them today; your commands stay the same as apkg takes over more of
+that work itself. See the [roadmap](/apkg/design/roadmap/).
+
+| Instead of | Run |
+|---|---|
+| `ansible-galaxy collection build` + `publish` | `apkg publish --server galaxy` |
+| `ansible-galaxy collection install` | `apkg install` |
+| `ansible-builder build` + `podman push` | `apkg publish --registry REGISTRY` |
+| `ade install -e .` | `apkg install -e .` (or `apkg ade ...`) |
+
 ## Where to next
 
 <CardGrid>
   <LinkCard title="Quick start: publish an EE" href="/apkg/getting-started/quick-start-ee/" />
   <LinkCard title="Quick start: a collection dev environment" href="/apkg/getting-started/quick-start-dev/" />
+  <LinkCard title="Publishing collections" href="/apkg/publishing/collections/" />
+  <LinkCard title="Roadmap" href="/apkg/design/roadmap/" />
   <LinkCard title="Command reference" href="/apkg/reference/cli/" />
   <LinkCard title="Architecture and decisions" href="/apkg/design/architecture/" />
 </CardGrid>

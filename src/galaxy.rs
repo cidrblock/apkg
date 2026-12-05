@@ -1,8 +1,9 @@
 //! Galaxy v3 API client (galaxy.ansible.com, Automation Hub, private
 //! Galaxy NG / Pulp servers) and the `ansible.cfg` server settings.
 //!
-//! Only what installing needs: list a collection's versions, read one
-//! version's download URL and sha256, download the tarball.
+//! Installing lists a collection's versions, reads one version's download
+//! URL and sha256, and downloads the tarball. Publishing uploads a tarball
+//! to `artifacts/collections/` and follows the import task.
 
 pub mod ansible_cfg;
 mod auth;
@@ -12,7 +13,7 @@ pub mod ini;
 use std::time::Duration;
 
 pub use auth::Auth;
-pub use client::{Client, VersionInfo};
+pub use client::{Client, Import, VersionInfo};
 
 /// One Galaxy server. `Debug` never shows secrets (see [`Auth`]).
 #[derive(Debug, Clone, PartialEq)]

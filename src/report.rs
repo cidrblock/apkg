@@ -74,6 +74,9 @@ pub struct Report {
     pub commands: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub published: Vec<Published>,
+    /// Server warnings (Galaxy import messages) and notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl Report {
@@ -127,7 +130,14 @@ impl fmt::Display for Report {
                 Some(pl) => format!("{} ({pl}):", p.role),
                 None => format!("{}:", p.role),
             };
-            writeln!(f, "  {role:<9} {}@{}", p.reference, p.digest)?;
+            if p.role == "galaxy" {
+                writeln!(f, "  {role:<9} {} ({})", p.reference, p.digest)?;
+            } else {
+                writeln!(f, "  {role:<9} {}@{}", p.reference, p.digest)?;
+            }
+        }
+        for w in &self.warnings {
+            writeln!(f, "  {} {w}", style("!").for_stdout().yellow())?;
         }
         if let Some(m) = &self.manifest {
             let text = serde_json::to_string_pretty(m).map_err(|_| fmt::Error)?;

@@ -39,9 +39,10 @@ export default defineConfig({
                     ],
                 },
                 {
-                    label: 'Execution environments and publishing',
+                    label: 'Publishing',
                     items: [
                         { slug: 'publishing/build-and-publish' },
+                        { slug: 'publishing/collections' },
                         { slug: 'publishing/multi-arch' },
                         { slug: 'publishing/toolchain' },
                         { slug: 'publishing/ci' },
@@ -77,6 +78,7 @@ export default defineConfig({
                     items: [
                         { slug: 'design/architecture' },
                         { slug: 'design/install' },
+                        { slug: 'design/roadmap' },
                         { slug: 'development/contributing' },
                     ],
                 },
